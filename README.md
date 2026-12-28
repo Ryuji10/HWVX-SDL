@@ -129,6 +129,12 @@ Display, `resscale=`; `HWVX_RESSCALE` below) renders at 0.5x-2x the window. Opti
 port adds) picks a resolution from the display's modes and windowed or
 fullscreen; it is applied when you leave that menu and kept in `graphics.cfg`
 in the save folder. It also has Gamma and FOV bars, which take effect at once. Command-line options override it.
+Display also offers Borderless (`fullscreen=2`): a window over the whole desktop at
+the desktop's size, whatever Resolution says. The last row, Advanced, opens a second
+screen whose rows take effect at once: Anisotropic (`aniso=0|4|8|16`), Textures
+(`texsharp=off|on`; Sharp applies the mip bias of -1 the game itself asks for, which
+the port otherwise leaves out) and Show FPS (`fpshud=off|on`). All are off by
+default. `HWVX_ANISO=16` and `HWVX_TEXSHARP=1` override the first two for one run.
 
 The menus match across the three releases' data: every main menu has One Player,
 Multi-Player, Load Game, Save Game, Options, Extras and a way out with a confirm
@@ -242,6 +248,14 @@ Up accelerate, Down brake/reverse, Left/Right steer, W/S stunt flip
 forward/backward, A/D strafe/stunt roll, Shift power slide, Space fire,
 Ctrl change weapon, ` (grave) change camera, Escape pause. In menus: arrows,
 Enter to accept, Escape to go back, X for the X button (stats).
+
+In a race the right stick looks around the car (`src/game/Port_OrbitCam.c`): the
+camera turns while it is pushed, stays where it is let go, and swings back behind the
+car after about a second of driving. Pressing the stick in changes the camera. This is
+for controller layouts that have Change Camera on the right stick, or nothing; one
+that steers or fires with it keeps that. The launcher's Settings > Controls has it as
+Right stick; `orbitcam=off` in `graphics.cfg` (or `HWVX_ORBITCAM=0`) gives the stick
+back its GameCube job, changing the camera.
 
 Button prompts follow the device (Button prompts in the launcher's Controls,
 `prompts=` in `graphics.cfg`, `--prompts NAME` or `HWVX_PROMPTS=NAME` for one run:
@@ -917,8 +931,8 @@ Debugging aids:
   went from 4.4 to 2.0 ms of GPU. `HWVX_SHADOW_COPY=1` keeps the EFB copy (to
   compare; also used by a renderer without stencil, logged as `shadow mask:`);
   OpenGL's copy keeps its texture storage instead of reallocating it each frame.
-- `HWVX_FPSHUD=1` draws an on-screen overlay, top left: current FPS, the average
-  since boot, and the 1% low; frame gaps over 250 ms (movies, loads) don't count.
+- `HWVX_FPSHUD=1` (or Show FPS in the Graphics menu's Advanced screen; `=0` keeps it
+  off) draws an on-screen overlay, top left: current FPS, the average since boot, and the 1% low; frame gaps over 250 ms (movies, loads) don't count.
 - `--show-position` (or `HWVX_POSHUD=1`) draws under it, per human player, the car's
   position (x y z), heading in degrees (forward is sin h, 0, cos h: the `start` of a
   custom world's `world.jsonc`, `HWVX_LEVEL_START`), speed and the collision grid

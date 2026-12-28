@@ -467,7 +467,7 @@ enum {
     SET_DISPLAY, SET_RENDERER, SET_PCTEX, SET_DRAWDIST, SET_SPLITLOD, /* Display */
     SET_RESSCALE,                                           /* Display */
     SET_STEREO, SET_MOVIES,                                 /* Audio */
-    SET_MOUSESTEER, SET_PROMPTS,                            /* Controls */
+    SET_MOUSESTEER, SET_ORBITCAM, SET_PROMPTS,              /* Controls */
     SET_MAINMENU, SET_SUBSTEPS, SET_FALLFIX,                /* Game */
     SET_COUNT
 };
@@ -480,7 +480,7 @@ static const struct {
     const char *name, *about, *env;
     const char *choices[SET_CHOICES_MAX + 1];
 } s_settings[SET_COUNT] = {
-    { SEC_DISPLAY, "Display", "How the game's window opens.", NULL, { "Windowed", "Fullscreen" } },
+    { SEC_DISPLAY, "Display", "How the game's window opens.", NULL, { "Windowed", "Fullscreen", "Borderless" } },
     { SEC_DISPLAY, "Renderer", "Auto is the default; try another if the game runs slowly.", "HWVX_RENDERER",
       { NULL } },   /* its choices: RendererRowInit */
     { SEC_DISPLAY, "PC textures", "The PC release's textures: in the GameCube's colours, or the PC's own.",
@@ -497,6 +497,8 @@ static const struct {
       { "On", "Off" } },
     { SEC_CONTROLS, "Mouse steering", "In races, like the PC: moving steers; left button A (gas), right X (brake).",
       "HWVX_MOUSESTEER", { "Off", "On" } },
+    { SEC_CONTROLS, "Right stick", "Looks around the car, or changes the camera as the GameCube's did.",
+      "HWVX_ORBITCAM", { "Changes the camera", "Looks around" } },
     { SEC_CONTROLS, "Button prompts", "The buttons menus show; Auto: the controller or keyboard last pressed.",
       "HWVX_PROMPTS", { "Auto", "Original", "Xbox", "PlayStation", "Switch", "Keyboard" } },
     { SEC_GAME, "Main menu", "The port adds Quit Game and Multi-Player; original is the release's.",
@@ -574,6 +576,7 @@ static int *SettingVar(int i) {
     case SET_MAINMENU: return &g_port.originalMainMenu;
     case SET_SPLITLOD: return &g_port.splitLodGC;
     case SET_MOUSESTEER: return &g_port.mouseSteer;
+    case SET_ORBITCAM: return &g_port.orbitCam;
     case SET_SUBSTEPS: return &g_port.substepBudget;
     case SET_FALLFIX: return &g_port.fallFix;
     case SET_PROMPTS: return &g_port.prompts;

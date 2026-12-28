@@ -29,7 +29,12 @@ void Port_PumpEvents(void) {
             break;
         case SDL_EVENT_KEY_DOWN:
             if (ev.key.key == SDLK_F11 || (ev.key.key == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
-                g_port.fullscreen = !g_port.fullscreen;
+                static int last = PORT_DISPLAY_FULLSCREEN;   /* borderless comes back as borderless */
+
+                if (g_port.fullscreen) {
+                    last = g_port.fullscreen;
+                }
+                g_port.fullscreen = g_port.fullscreen ? PORT_DISPLAY_WINDOWED : last;
                 SDL_SetWindowFullscreen(g_port.window, g_port.fullscreen);
             }
             if (ev.key.key == SDLK_F9 && !ev.key.repeat) {

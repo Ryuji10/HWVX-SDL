@@ -520,7 +520,7 @@ static SDL_GPUSampler *GetSampler(const GXSampler *sm) {
         SDL_GPU_SAMPLERADDRESSMODE_MIRRORED_REPEAT,
     };
     u32 key = (sm->minLinear != 0) | (sm->magLinear != 0) << 1 | (sm->mip % 3) << 2 | (sm->wrapS % 3) << 4 |
-              (sm->wrapT % 3) << 6;
+              (sm->wrapT % 3) << 6 | (u32)sm->aniso << 8 | (u32)(u8)sm->lodBias << 16;
     SDL_GPUSamplerCreateInfo ci;
     u32 i;
 
@@ -541,6 +541,9 @@ static SDL_GPUSampler *GetSampler(const GXSampler *sm) {
     ci.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     ci.min_lod = 0.0f;
     ci.max_lod = sm->mip ? 1000.0f : 0.0f;   /* no mip filter: level 0 only */
+    ci.mip_lod_bias = (f32)sm->lodBias / 16.0f;   /* Metal's samplers have none: SDL leaves it out there */
+    ci.enable_anisotropy = sm->aniso > 1;
+    ci.max_anisotropy = sm->aniso > 1 ? (f32)sm->aniso : 1.0f;
     s.samplers[s.nSamplers].key = key;
     s.samplers[s.nSamplers].s = SDL_CreateGPUSampler(s.dev, &ci);
     if (s.samplers[s.nSamplers].s == NULL) {

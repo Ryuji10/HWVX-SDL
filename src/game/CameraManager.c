@@ -2,6 +2,7 @@
 #include "CarA.h"
 #include "World.h"
 #include "ThingManager.h"
+#include "Port_OrbitCam.h"
 
 
 typedef struct CameraOrbitParams {
@@ -671,6 +672,7 @@ void Camera_UpdatePosition_Default(Camera *cam, f32 *mode) {
     cam->pos.x = cam->tiltUp.x * mode[2] + (target.x - mode[1] * cam->dir.x);
     cam->pos.y = cam->tiltUp.y * mode[2] + (target.y - mode[1] * cam->dir.y);
     cam->pos.z = cam->tiltUp.z * mode[2] + (target.z - mode[1] * cam->dir.z);
+    Port_OrbitChase(cam, &target);   /* port: the right stick, around the car (Port_OrbitCam.c) */
     car = GETP(GETP(cam->player)->vehicle);
     if ((u8 *)GETP(car->base.vtable) == g_carAVTable) {
         Vector4 toTarget __attribute__((aligned(16)));
@@ -1041,6 +1043,7 @@ void Camera_UpdatePosition(Camera *cam) {
                     XformVec(&GETP(car->motionState.animMatrices)[params->bone], &params->offset, &cam->pos);
                 }
             }
+            Port_OrbitLook(cam);   /* port: the right stick looks around (Port_OrbitCam.c) */
             Gfx_SetProjectionMatrix(60.0f);
             Camera_ScaleDrivingFov();
             cam->vel = ((CarA *)GETP(GETP(cam->player)->vehicle))->base.vel;

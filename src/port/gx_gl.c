@@ -53,6 +53,8 @@ static struct {
     int meshConst;
     f32 meshSlot;
     int s3tc;                       /* EXT_texture_compression_s3tc: the BC formats */
+    GLint maxAniso;                 /* EXT_texture_filter_anisotropic's limit, 0 without it */
+    int filterUsed;                 /* SetSampler has set an anisotropy or a mip bias */
 } s;
 
 /* GL_Draw runs thousands of times a frame, mostly with the same state. What it
@@ -400,6 +402,10 @@ static void GL_Init(int efbW, int efbH) {
     BindProgramSlots(s.prog);
     TevGenInit();
     s.s3tc = SDL_GL_ExtensionSupported("GL_EXT_texture_compression_s3tc");
+    if (SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic") ||
+        SDL_GL_ExtensionSupported("GL_ARB_texture_filter_anisotropic")) {
+        glGetIntegerv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY */, &s.maxAniso);
+    }
     glGenBuffers(2, s.ubo);
     glBindBuffer(GL_UNIFORM_BUFFER, s.ubo[0]);
     glBufferData(GL_UNIFORM_BUFFER, sizeof(GXVSUniforms), NULL, GL_STREAM_DRAW);
@@ -494,6 +500,18 @@ static void SetSampler(const GXSampler *sm) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, sm->magLinear ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, WrapMode(sm->wrapS));
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, WrapMode(sm->wrapT));
+    /* kept in the texture: once used, every texture is told, so turning the
+     * settings off reaches those that had them */
+    if (sm->aniso != 0 || sm->lodBias != 0) {
+        s.filterUsed = 1;
+    }
+    if (s.filterUsed) {
+        if (s.maxAniso > 1) {
+            glTexParameterf(GL_TEXTURE_2D, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY */,
+                            sm->aniso > 1 ? (GLfloat)SDL_min((GLint)sm->aniso, s.maxAniso) : 1.0f);
+        }
+        glTexParameterf(GL_TEXTURE_2D, 0x8501 /* GL_TEXTURE_LOD_BIAS */, (GLfloat)sm->lodBias / 16.0f);
+    }
 }
 
 /* ---- drawing ------------------------------------------------------------- */

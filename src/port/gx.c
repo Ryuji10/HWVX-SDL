@@ -388,7 +388,8 @@ void GXLoadLightObjImm(const GXLightObj *lt_obj, int light) {
 
 /* The game's GXTexObj is 32 bytes; layout used by gx_tex.c:
  * [0] image handle, [1] width<<16|height, [2] format, [3] wrapS<<8|wrapT,
- * [4] mipmap, [5] minFilt<<8|magFilt, [6] max LOD (f32 bits). */
+ * [4] mipmap, [5] minFilt<<8|magFilt, [6] max LOD (f32 bits), [7] LOD bias
+ * (f32 bits; used if Port_GfxTexSharp). */
 void GXInitTexObj(GXTexObj *obj, void *image, u16 width, u16 height, int format, int wrap_s,
                   int wrap_t, u8 mipmap) {
     u32 *w = obj->dummy;
@@ -411,9 +412,10 @@ void GXInitTexObj(GXTexObj *obj, void *image, u16 width, u16 height, int format,
 
 void GXInitTexObjLOD(GXTexObj *obj, int min_filt, int mag_filt, f32 min_lod, f32 max_lod,
                      f32 lod_bias, u8 bias_clamp, u8 do_edge_lod, int max_aniso) {
-    (void)min_lod; (void)lod_bias; (void)bias_clamp; (void)do_edge_lod; (void)max_aniso;
+    (void)min_lod; (void)bias_clamp; (void)do_edge_lod; (void)max_aniso;
     obj->dummy[5] = ((u32)min_filt << 8) | (u32)mag_filt;
     memcpy(&obj->dummy[6], &max_lod, 4);
+    memcpy(&obj->dummy[7], &lod_bias, 4);
 }
 
 void *GXGetTexObjData(const GXTexObj *obj) {

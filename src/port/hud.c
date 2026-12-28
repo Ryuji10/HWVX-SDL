@@ -1,4 +1,5 @@
-/* On-screen readouts. HWVX_FPSHUD=1 draws a small strip at the top
+/* On-screen readouts. "Show FPS" (the game's Graphics > Advanced screen,
+ * graphics.cfg fpshud=on; HWVX_FPSHUD=1 or 0 overrides) draws a small strip at the top
  * left of the screen with the FPS now, the average, and the 1% low (the
  * average of the worst 1% of frame times), over a ring of the last few
  * thousand retraces. --show-position / HWVX_POSHUD=1 draws, under it, a strip per human
@@ -15,14 +16,14 @@
 #include "viewer.h"      /* Port_ViewerEfbSize */
 
 static int HudOn(void) {
-    static int on = -1;
-    const char *e;
+    static int env = -2;    /* -1: not set, the setting decides */
 
-    if (on < 0) {
-        e = SDL_getenv("HWVX_FPSHUD");
-        on = e != NULL && *e == '1';
+    if (env == -2) {
+        const char *e = SDL_getenv("HWVX_FPSHUD");
+
+        env = e == NULL || *e == '\0' ? -1 : *e == '1';
     }
-    return on;
+    return env >= 0 ? env : g_port.fpsHud;
 }
 
 /* ---- frame time ring ----------------------------------------------------- */
@@ -36,6 +37,8 @@ void Port_HudTick(void) {
     u64 now, dt;
 
     if (!HudOn()) {
+        s_count = s_next = 0;   /* turned on again: averages from then on */
+        s_lastNS = 0;
         return;
     }
     now = SDL_GetTicksNS();

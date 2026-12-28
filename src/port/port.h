@@ -323,6 +323,12 @@ u32 Port_KeyboardKeys(void);
  * frame: the motion in pixels and the buttons held (PORT_MOUSE_*). */
 enum { PORT_MOUSE_LEFT = 1, PORT_MOUSE_RIGHT = 2 };
 int Port_MouseSteerOn(void);
+/* The right stick looks around the car (graphics.cfg orbitcam, the launcher's
+ * Settings > Controls; HWVX_ORBITCAM overrides; game/Port_OrbitCam.c). */
+int Port_OrbitCamOn(void);
+/* The right stick of the pad on port `chan` (0-3) was pressed in, since this
+ * was last asked and in the last few frames; the GameCube's had no button there. */
+int Port_PadStickClicked(s32 chan);
 void Port_MouseSteerWant(int racing);
 u32 Port_MouseSteerRead(f32 *dx, f32 *dy);
 /* The two physics guards below share one rule. Each is a row on the launcher's Settings page and
@@ -410,12 +416,16 @@ void Port_InvalidateDisplayLists(const void *p, u32 size);
  * "Graphics" menu (src/game/Port_Menu.c) through these code variables
  * (GameSettings_Get/SetCodeVariable). */
 #define PORT_CODEVAR_RESOLUTION 0x1000   /* index into the mode list */
-#define PORT_CODEVAR_DISPLAY 0x1001      /* 0 windowed, 1 fullscreen */
+#define PORT_CODEVAR_DISPLAY 0x1001      /* 0 windowed, 1 fullscreen, 2 borderless */
 #define PORT_CODEVAR_VSYNC 0x1002        /* 0 off, 1 on: wait for the display */
 #define PORT_CODEVAR_MAXFPS 0x1003       /* index into the frame rate choices */
 #define PORT_CODEVAR_GAMMA 0x1004       /* 0 .. 100, a volume-style bar: 50 leaves the picture alone */
 #define PORT_CODEVAR_FOV 0x1005         /* 0 .. 100, a volume-style bar: 50 is the game's own view */
-#define PORT_IS_CODEVAR(id) ((id) >= PORT_CODEVAR_RESOLUTION && (id) <= PORT_CODEVAR_FOV)
+/* the Advanced screen's, opened from the Graphics one; they take effect at once */
+#define PORT_CODEVAR_ANISO 0x1006       /* index into the anisotropic filtering choices */
+#define PORT_CODEVAR_TEXSHARP 0x1007    /* 0 normal, 1 sharp: the mip bias the game asks for */
+#define PORT_CODEVAR_FPSHUD 0x1008      /* 0 off, 1 on: the frame rate strip (hud.c) */
+#define PORT_IS_CODEVAR(id) ((id) >= PORT_CODEVAR_RESOLUTION && (id) <= PORT_CODEVAR_FPSHUD)
 /* Options' "Handling" row (Port_Menu.c): 0 the cars' own, 1 the PC's third mode
  * (GeneralGameSettings audio.handling 2; in the save, unlike the above). */
 #define PORT_CODEVAR_HANDLING 0x1010
@@ -442,12 +452,14 @@ void Port_GfxSet(s32 id, u32 value);
 void Port_GfxMenuOpened(void);
 u32 Port_GfxModeCount(void);
 const char *Port_GfxModeName(u32 i);
-/* The choice lists of the other rows, VSync and Max FPS: how many options
+/* The choice lists of the other rows, Display, VSync, Max FPS and the Advanced
+ * screen's: how many options
  * there are, and each one's name. The option's index is what the row's code
  * variable holds, so only this side knows the rates behind the names. */
 u32 Port_GfxOptionCount(s32 id);
 const char *Port_GfxOptionName(s32 id, u32 i);
 void Port_GfxApply(void);
+void Port_GfxAdvancedClosed(void);       /* the Advanced screen closes: save */
 /* What the FOV row multiplies the player's camera by (CameraManager.c). */
 f32 Port_GfxFovScale(void);
 void Port_Fatal(const char *fmt, ...) PORT_PRINTF(1, 2) __attribute__((noreturn));

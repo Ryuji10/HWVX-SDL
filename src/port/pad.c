@@ -97,6 +97,31 @@ static u8 Trigger(Sint16 v) {
     return (u8)SDL_clamp(v / 128, 0, 255);
 }
 
+/* The right stick pressed in: a button the GameCube's pad hasn't got, so it
+ * goes past the game's own (Port_PadStickClicked). Noted as PADRead sees it go
+ * down, with the frame, so that one from a menu isn't taken in the next race. */
+static u8 s_stickClickHeld[PAD_MAX_CONTROLLERS];
+static u32 s_stickClickFrame[PAD_MAX_CONTROLLERS];   /* 0: none waiting */
+static u32 s_frame;
+
+static void NoteStickClick(int i, int down) {
+    if (down && !s_stickClickHeld[i]) {
+        s_stickClickFrame[i] = s_frame + 1;
+    }
+    s_stickClickHeld[i] = (u8)down;
+}
+
+int Port_PadStickClicked(s32 chan) {
+    int clicked;
+
+    if (chan < 0 || chan >= PAD_MAX_CONTROLLERS || s_stickClickFrame[chan] == 0) {
+        return 0;
+    }
+    clicked = s_frame + 1 - s_stickClickFrame[chan] <= 4;
+    s_stickClickFrame[chan] = 0;
+    return clicked;
+}
+
 static void ReadGamepad(SDL_Gamepad *gp, PADStatus *st) {
     u16 b = 0;
 
@@ -168,12 +193,10 @@ u32 Port_KeyboardKeys(void) {
  *           times don't shift the schedule (use this for menu navigation).
  * Either form takes an optional hold length: btn*N holds for N frames.
  * Buttons: a b x y start z l r up down left right; main stick: sup sdown
- * sleft sright. A button name ending in 2-4 presses it on that port instead
+ * sleft sright; right stick: cup cdown cleft cright, rclick pressed in. A button name ending in 2-4 presses it on that port instead
  * (a2: A on port 2); the ports named count as connected from the start. Each
  * press is logged with its frame. */
-static u32 s_frame;
-
-static int s_autoStickX, s_autoStickY;
+static int s_autoStickX, s_autoStickY, s_autoSubX, s_autoSubY, s_autoClick;
 static int s_autoPort;            /* the port the held button is on, 0-3 */
 
 /* The ports HWVX_AUTOINPUT names (bit per port, port 1 not counted). */
@@ -208,7 +231,7 @@ static u16 AutoInput(void) {
     u16 bits = 0;
     int i;
 
-    s_autoStickX = s_autoStickY = 0;
+    s_autoStickX = s_autoStickY = s_autoSubX = s_autoSubY = s_autoClick = 0;
     if (!started) {
         started = 1;
         next = SDL_getenv("HWVX_AUTOINPUT");
@@ -260,6 +283,11 @@ static u16 AutoInput(void) {
         if (SDL_strcmp(held, "sdown") == 0) s_autoStickY = -100;
         if (SDL_strcmp(held, "sleft") == 0) s_autoStickX = -100;
         if (SDL_strcmp(held, "sright") == 0) s_autoStickX = 100;
+        if (SDL_strcmp(held, "cup") == 0) s_autoSubY = 100;
+        if (SDL_strcmp(held, "cdown") == 0) s_autoSubY = -100;
+        if (SDL_strcmp(held, "cleft") == 0) s_autoSubX = -100;
+        if (SDL_strcmp(held, "cright") == 0) s_autoSubX = 100;
+        s_autoClick = SDL_strcmp(held, "rclick") == 0;
         if (s_frame + 1 >= pressEnd) {
             held[0] = 0;
             quiet = 0;   /* count quiet frames from the release */
@@ -295,6 +323,12 @@ u32 PADRead(struct PADStatus *status) {
     }
     if (s_autoStickX) st[0].stickX = (s8)s_autoStickX;
     if (s_autoStickY) st[0].stickY = (s8)s_autoStickY;
+    if (s_autoSubX) st[s_autoPort].substickX = (s8)s_autoSubX;
+    if (s_autoSubY) st[s_autoPort].substickY = (s8)s_autoSubY;
+    for (i = 0; i < PAD_MAX_CONTROLLERS; i++) {
+        NoteStickClick(i, (s_pads[i] != NULL && SDL_GetGamepadButton(s_pads[i], SDL_GAMEPAD_BUTTON_RIGHT_STICK)) ||
+                              (s_autoClick && i == s_autoPort));
+    }
     s_keyStickX = s_autoStickX ? (s_autoStickX > 0 ? 1 : -1) : 0;
     s_keyStickY = s_autoStickY ? (s_autoStickY > 0 ? 1 : -1) : 0;
     return motorMask;

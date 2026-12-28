@@ -4,7 +4,8 @@
  * Player, Multi-Player, Load Game, Save Game, Options, Extras and a way out
  * with a confirm screen; Options has a "Graphics" entry with the Graphics
  * screen it opens (resolution, windowed/fullscreen, vsync on/off, a max
- * frame rate of 30/60/90/120/144/240, and gamma and FOV bars:
+ * frame rate of 30/60/90/120/144/240, gamma and FOV bars, and an Advanced
+ * screen with anisotropic filtering, texture sharpness and an FPS readout:
  * src/port/gfx_settings.c). Port-only file.
  *
  * Menus are data, so these are built from the loaded release's own screen
@@ -50,7 +51,12 @@
  *   variables (PORT_CODEVAR_*), their left/right actions write them. B goes
  *   back like the Controller screen's. Leaving it applies the settings
  *   (Port_MenuReleased). Gamma and FOV are more copies of the Music row, its
- *   volume bar and all (AddBarRow), added after the 40.
+ *   volume bar and all (AddBarRow), added after the 40. Its last row, Advanced
+ *   (a copy of "Controller"), opens the Advanced screen.
+ * - Advanced: one more copy of the Options screen, with none of its rows: each
+ *   is a copy of the Difficulty row added after the screen's own objects
+ *   (AddListRow; s_advRowDefs lists them). B goes back to Graphics, which
+ *   opens on the Advanced row again. Leaving it saves (Port_MenuReleased).
  *
  * - Multi-Player: a new screen in front of the game's, Online or Local (the game's
  *   own). Online has Host with Tunnel, Host via LAN and Connect, then a lobby; see
@@ -68,8 +74,8 @@
  *   otherwise.
  *
  * Copies live in static storage; the pack data they point to stays where it
- * is. To add a setting: copy another row into the Graphics screen the same
- * way, with a new PORT_CODEVAR_* id. */
+ * is. To add a setting: a PORT_CODEVAR_* id (port.h, gfx_settings.c) and a
+ * line in s_advRowDefs. The Graphics screen is full: seven rows. */
 #include "common.h"
 #include "Port_Content.h"
 #include "Interface.h"
@@ -123,7 +129,7 @@ typedef struct OptScreen {
 
 /* The port's own record ids, past the pack's 1-7 (the Display row takes the
  * Sound Mode row's 6 on PC, where that row is gone). */
-enum { REC_SOUND = 6, REC_GRAPHICS = 8, REC_GAMMA = 9, REC_FOV = 10, REC_HANDLING = 11 };
+enum { REC_SOUND = 6, REC_GRAPHICS = 8, REC_GAMMA = 9, REC_FOV = 10, REC_HANDLING = 11, REC_ADVANCED = 12, REC_ADV_FIRST = 13 };
 
 /* Menu rows in the pack: the first (Controller, One Player) at 198, 26 apart.
  * With the port's seventh row they sit a little closer, row k at
@@ -255,8 +261,8 @@ static IfaceCodeVar s_optCode;
 
 static InterfaceHeader s_gfx;
 /* the Options screen's objects, then on PC a copy of the Difficulty row for
- * Display (AddDisplayRow), then Gamma and FOV (AddBarRow) */
-static IfaceObjectDef s_gfxObjs[OPT_MAX_OBJECTS + 12];
+ * Display (AddDisplayRow), then Gamma and FOV (AddBarRow), then Advanced */
+static IfaceObjectDef s_gfxObjs[OPT_MAX_OBJECTS + 13];
 static u32 s_gfxResValue;               /* the Resolution row's value object */
 static IfaceConditionList s_displayArrowList[2];
 static IfaceCondition s_displayArrowCond[2];
@@ -279,6 +285,44 @@ typedef struct BarRow {
     IfaceCondition arrowCond[2];
 } BarRow;
 static BarRow s_gammaRow, s_fovRow;
+static AnimCopy s_advEntryAnim;         /* the Graphics screen's Advanced row */
+static TextCopy s_advEntryText;
+static RecordCopy s_advEntryRec;
+
+/* The Advanced screen's rows, top to bottom; record ids REC_ADV_FIRST on, in
+ * this order: past the pack's, whose ids its other footers show for. */
+static const struct {
+    const char *name;
+    s32 codeVar;                        /* its choices: Port_GfxOptionCount/Name */
+} s_advRowDefs[] = {
+    { "Anisotropic", PORT_CODEVAR_ANISO },
+    { "Textures", PORT_CODEVAR_TEXSHARP },   /* Normal / Sharp; a longer label runs into its value */
+    { "Show FPS", PORT_CODEVAR_FPSHUD },
+};
+#define ADV_ROWS ((u32)(sizeof(s_advRowDefs) / sizeof(s_advRowDefs[0])))
+#define ADV_MAX_VARS (6 + ADV_ROWS)     /* FindOptions takes up to 6 of the pack's */
+
+/* AddListRow's copies */
+typedef struct ListRow {
+    AnimCopy anim[4];
+    TextCopy label;
+    RecordCopy rec;
+    ActionCopy action;
+    ListCopy list;
+    IfaceCodeVar code;
+    IfaceConditionList arrowList[2];
+    IfaceCondition arrowCond[2];
+} ListRow;
+static InterfaceHeader s_adv;
+static IfaceObjectDef s_advObjs[OPT_MAX_OBJECTS + 4 * ADV_ROWS];
+static ListRow s_advRow[ADV_ROWS];
+static IfaceVarList s_advVarList;
+static IfaceVar s_advVars[ADV_MAX_VARS];
+static TextCopy s_advTitle;
+static IfaceConditionList s_advSelectList;      /* the Graphics screen's "Select" footer, for its Advanced row too */
+static IfaceCondition s_advSelectCond[8];
+static IfaceConditionList s_advFooterList;
+static IfaceCondition s_advFooterCond[ADV_ROWS];
 static IfaceConditionList s_footerList;
 static IfaceCondition s_footerCond[12];
 
@@ -574,8 +618,89 @@ static u32 AddDisplayRow(const IfaceObjectDef *objs, u32 at) {
     return at;
 }
 
+/* A row choosing between a port code variable's options, as four objects at d
+ * (at height y): a copy of the Difficulty row (label, value, two arrows) with
+ * record `id` and vars[var] for the choice. The pack's Difficulty step goes,
+ * as on the Display row: SetActions gives the row its own. */
+static void AddListRow(ListRow *row, IfaceObjectDef *d, const IfaceObjectDef *objs, const char *name, s32 codeVar,
+                       u8 id, u8 up, u8 down, u16 var, IfaceVar *v, f32 y) {
+    const char *names[PORT_MAX_CHOICES];
+    f32 rowY = PosY(&objs[s_opt.difficulty]);
+    u32 i, n = Port_GfxOptionCount(codeVar);
+
+    if (n > PORT_MAX_CHOICES) {
+        n = PORT_MAX_CHOICES;
+    }
+    for (i = 0; i < n; i++) {
+        names[i] = Port_GfxOptionName(codeVar, i);
+    }
+    for (i = 0; i < 4; i++) {
+        d[i] = objs[s_opt.difficulty + i];
+        MoveTo(&row->anim[i], &d[i], y + (PosY(&objs[s_opt.difficulty + i]) - rowY));
+    }
+    SetText(&row->label, &d[0], name);
+    CopyRecord(&row->rec, &d[0], id, up, down);
+    row->rec.rec.numSteps = 0;
+    row->rec.rec.steps.h = 0;
+    SetArrowConds(d, row->arrowList, row->arrowCond, id);
+    SetCodeVar(v, &row->code, codeVar, (s32)n - 1);
+    SetActions(&row->rec, &row->action, codeVar, var);
+    SetList(&row->list, &d[1], var, names, n);
+}
+
+/* The Advanced screen, from the Options screen `opt` as the pack has it: its
+ * frame, title and Last/Next footer, and s_advRowDefs' rows. Called once the
+ * Graphics screen has its events (B: back). */
+static void BuildAdvancedScreen(const InterfaceHeader *opt, const IfaceObjectDef *objs) {
+    const OptScreen *o = &s_opt;
+    const u32 hide[][2] = {
+        { o->controller, 1 }, { o->cheats, 1 }, { o->cheatsLabel, 1 }, { o->difficulty, 4 }, { o->sound, 4 },
+        { o->music, 4 },      { o->sfx, 4 },    { o->debug, 1 },       { o->footerVolume, 1 },
+    };
+    const IfaceVarList *vars = GETP(opt->vars);
+    const IfaceConditionList *footer = GETP(objs[o->footerLeftRight].conditions);
+    u32 i, k;
+
+    s_adv = *opt;
+    memcpy(s_advObjs, objs, o->numObjects * sizeof(IfaceObjectDef));
+    SETP(s_adv.objects, s_advObjs);
+    s_adv.events = s_gfx.events;
+    for (i = 0; i < sizeof(hide) / sizeof(hide[0]); i++) {
+        for (k = 0; hide[i][0] != NONE && k < hide[i][1]; k++) {
+            s_advObjs[hide[i][0] + k].active = 0;
+            SETP(s_advObjs[hide[i][0] + k].conditions, &s_hideAll);
+        }
+    }
+    SetText(&s_advTitle, &s_advObjs[o->title], "Advanced");
+
+    memcpy(s_advVars, GETP(vars->vars), vars->count * sizeof(IfaceVar));
+    s_advVarList.count = vars->count + ADV_ROWS;
+    SETP(s_advVarList.vars, s_advVars);
+    SETP(s_adv.vars, &s_advVarList);
+    s_advVars[o->varSelected].max = REC_ADV_FIRST + (s32)ADV_ROWS - 1;
+    s_advFooterList = *footer;
+    s_advFooterList.count = ADV_ROWS;
+    SETP(s_advFooterList.conds, s_advFooterCond);
+    SETP(s_advObjs[o->footerLeftRight].conditions, &s_advFooterList);
+    for (i = 0; i < ADV_ROWS; i++) {
+        u16 var = (u16)(vars->count + i);
+        u8 id = (u8)(REC_ADV_FIRST + i);
+
+        s_advVars[var] = s_advVars[o->varSound];    /* a code var of the right shape */
+        AddListRow(&s_advRow[i], &s_advObjs[o->numObjects + 4 * i], objs, s_advRowDefs[i].name, s_advRowDefs[i].codeVar,
+                   id, i == 0 ? (u8)(REC_ADV_FIRST + ADV_ROWS - 1) : id - 1,
+                   i == ADV_ROWS - 1 ? REC_ADV_FIRST : id + 1, var, &s_advVars[var],
+                   ROW_Y + i * ROW_STEP);
+        s_advFooterCond[i] = *GETP(footer->conds);
+        s_advFooterCond[i].value = id;
+    }
+    s_adv.numObjects = o->numObjects + 4 * ADV_ROWS;
+}
+
+static u32 FindFooter(const IfaceObjectDef *objs, u32 n, u8 id);
+
 static void BuildGraphicsScreen(InterfaceHeader *opt, const IfaceObjectDef *objs) {
-    static const char *const displayNames[2] = { "Windowed", "Fullscreen" };
+    const char *displayNames[PORT_MAX_CHOICES];
     const char *optNames[PORT_MAX_CHOICES];
     const OptScreen *o = &s_opt;
     const u32 hide[] = {
@@ -583,6 +708,7 @@ static void BuildGraphicsScreen(InterfaceHeader *opt, const IfaceObjectDef *objs
     };
     IfaceVarList *vars = GETP(opt->vars);
     InterfaceHeader *ctrl;
+    IfaceObjectDef *adv;
     u32 sound, gamma, i, n;
 
     s_gfx = *opt;
@@ -604,7 +730,8 @@ static void BuildGraphicsScreen(InterfaceHeader *opt, const IfaceObjectDef *objs
     SETP(s_gfxVarList.vars, s_gfxVars);
     SETP(s_gfx.vars, &s_gfxVarList);
     SetCodeVar(&s_gfxVars[o->varDifficulty], &s_gfxCode[0], PORT_CODEVAR_RESOLUTION, 0);
-    SetCodeVar(&s_gfxVars[o->varSound], &s_gfxCode[1], PORT_CODEVAR_DISPLAY, 1);
+    SetCodeVar(&s_gfxVars[o->varSound], &s_gfxCode[1], PORT_CODEVAR_DISPLAY,
+               (s32)Port_GfxOptionCount(PORT_CODEVAR_DISPLAY) - 1);
 
     s_hideAll.type = 0;
     s_hideAll.count = 0;
@@ -621,7 +748,7 @@ static void BuildGraphicsScreen(InterfaceHeader *opt, const IfaceObjectDef *objs
      * FOV past those */
     sound = o->sound != NONE ? o->sound : AddDisplayRow(objs, o->numObjects);
     gamma = o->sound != NONE ? o->numObjects : o->numObjects + 4;
-    s_gfx.numObjects = gamma + 8;
+    s_gfx.numObjects = gamma + 9;
     for (i = 0; i < 4; i++) {
         MoveTo(&s_rowAnim[i], &s_gfxObjs[o->difficulty + i], ROW_Y);
         MoveTo(&s_rowAnim[4 + i], &s_gfxObjs[sound + i], ROW_Y + ROW_STEP);
@@ -630,19 +757,22 @@ static void BuildGraphicsScreen(InterfaceHeader *opt, const IfaceObjectDef *objs
     }
     s_gfxResValue = o->difficulty + 1;
     SetText(&s_gfxText[1], &s_gfxObjs[o->difficulty], "Resolution");
-    SetActions(CopyRecord(&s_gfxRec[0], &s_gfxObjs[o->difficulty], o->recDifficulty, REC_FOV, REC_SOUND),
+    SetActions(CopyRecord(&s_gfxRec[0], &s_gfxObjs[o->difficulty], o->recDifficulty, REC_ADVANCED, REC_SOUND),
                &s_gfxAction[0], PORT_CODEVAR_RESOLUTION, o->varDifficulty);
     SetText(&s_gfxText[2], &s_gfxObjs[sound], "Display");
     if (o->sound != NONE) {
         CopyRecord(&s_gfxRec[1], &s_gfxObjs[sound], REC_SOUND, o->recDifficulty, o->recMusic);
     }
     SetActions(&s_gfxRec[1], &s_gfxAction[1], PORT_CODEVAR_DISPLAY, o->varSound);
-    SetList(&s_displayList, &s_gfxObjs[sound + 1], o->varSound, displayNames, 2);
+    for (n = 0; n < Port_GfxOptionCount(PORT_CODEVAR_DISPLAY) && n < PORT_MAX_CHOICES; n++) {
+        displayNames[n] = Port_GfxOptionName(PORT_CODEVAR_DISPLAY, n);
+    }
+    SetList(&s_displayList, &s_gfxObjs[sound + 1], o->varSound, displayNames, n);
 
     /* VSync and Max FPS: the Music and SFX rows (their packs' own rows,
      * hidden before), relabelled and wired to the port's code vars. The
      * ring runs Resolution - Display - VSync - Max FPS - Gamma - FOV -
-     * Resolution. */
+     * Advanced - Resolution. */
     SetCodeVar(&s_gfxVars[o->varVSync], &s_gfxCode[2], PORT_CODEVAR_VSYNC, 1);
     SetCodeVar(&s_gfxVars[o->varFps], &s_gfxCode[3], PORT_CODEVAR_MAXFPS,
                (s32)Port_GfxOptionCount(PORT_CODEVAR_MAXFPS) - 1);
@@ -662,14 +792,37 @@ static void BuildGraphicsScreen(InterfaceHeader *opt, const IfaceObjectDef *objs
     }
     SetListAsText(&s_fpsList, &s_gfxObjs[o->sfx + 1], o->varFps, optNames, n,
                   &s_gfxObjs[sound + 1], &s_rowAnim[13], ROW_Y + 3 * ROW_STEP);
-    Port_Log("menu: graphics screen built (resolution, display, vsync, max fps, gamma, fov)");
+    Port_Log("menu: graphics screen built (resolution, display, vsync, max fps, gamma, fov, advanced)");
 
     AddBarRow(&s_gammaRow, objs, gamma, "Gamma", PORT_ROLE_GAMMA_BAR, PORT_CODEVAR_GAMMA,
               REC_GAMMA, o->recSfx, REC_FOV, ROW_Y + 4 * ROW_STEP);
     AddBarRow(&s_fovRow, objs, gamma + 4, "FOV", PORT_ROLE_FOV_BAR, PORT_CODEVAR_FOV,
-              REC_FOV, REC_GAMMA, o->recDifficulty, ROW_Y + 5 * ROW_STEP);
+              REC_FOV, REC_GAMMA, REC_ADVANCED, ROW_Y + 5 * ROW_STEP);
     SetLeftRightFooter(objs);
-    s_gfxVars[o->varSelected].max = REC_FOV;
+
+    /* Advanced: a copy of Controller, as the pack has it, opening its screen */
+    BuildAdvancedScreen(opt, objs);
+    adv = &s_gfxObjs[gamma + 8];
+    *adv = objs[o->controller];
+    MoveTo(&s_advEntryAnim, adv, ROW_Y + 6 * ROW_STEP);
+    SetText(&s_advEntryText, adv, "Advanced");
+    CopyRecord(&s_advEntryRec, adv, REC_ADVANCED, REC_FOV, o->recDifficulty);
+    for (i = 0; i < s_advEntryRec.rec.events.count; i++) {
+        if (s_advEntryRec.defs[i].type == EVENT_GOTO) {
+            SETP(s_advEntryRec.defs[i].target, &s_adv);
+        }
+    }
+    /* "Back / Select", which the pack shows for Controller, for it as well */
+    i = FindFooter(objs, o->numObjects, o->recController);
+    if (i != NONE && i != o->footerLeftRight && GETP(objs[i].conditions)->count < 8) {
+        s_advSelectList = *GETP(objs[i].conditions);
+        memcpy(s_advSelectCond, GETP(s_advSelectList.conds), s_advSelectList.count * sizeof(IfaceCondition));
+        s_advSelectCond[s_advSelectList.count] = s_advSelectCond[0];
+        s_advSelectCond[s_advSelectList.count++].value = REC_ADVANCED;
+        SETP(s_advSelectList.conds, s_advSelectCond);
+        SETP(s_gfxObjs[i].conditions, &s_advSelectList);
+    }
+    s_gfxVars[o->varSelected].max = REC_ADVANCED;
     RefreshModes();
 }
 
@@ -753,7 +906,7 @@ static int FindOptions(InterfaceHeader *h, OptScreen *o) {
 
         if (r != NULL && i != o->sound &&
             (r->id == REC_SOUND || r->id == REC_GRAPHICS || r->id == REC_GAMMA || r->id == REC_FOV ||
-             r->id == REC_HANDLING)) {
+             r->id == REC_HANDLING || r->id == REC_ADVANCED)) {
             Port_Log("menu: Options object %u has record id %u, no Graphics entry", i, r->id);
             return 0;
         }
@@ -2792,6 +2945,9 @@ void Port_MenuPatch(InterfaceHeader *h) {
         RefreshModes();
         return;
     }
+    if (h == &s_adv) {
+        return;   /* as built with the Graphics screen */
+    }
     if (FindMainMenu(h, &main)) {
         if (Port_OriginalMainMenu()) {
             /* graphics.cfg mainmenu=original: the main menu as the
@@ -2850,6 +3006,9 @@ void Port_MenuPatch(InterfaceHeader *h) {
 void Port_MenuReleased(InterfaceHeader *h) {
     if (h == &s_gfx) {
         Port_GfxApply();
+    }
+    if (h == &s_adv) {
+        Port_GfxAdvancedClosed();
     }
     if (h == &s_olConnect.h) {
         Port_TextInputStop();

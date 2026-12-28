@@ -87,6 +87,8 @@ static inline u32 GXR_TexLevelBytes(int fmt, int w, int h) {
 
 typedef struct GXSampler {
     u8 minLinear, magLinear, mip, wrapS, wrapT;
+    u8 aniso;            /* 0, else the most samples (4, 8, 16); only with everything linear */
+    s8 lodBias;          /* mip bias in 1/16 levels, below 0: sharper */
 } GXSampler;
 
 /* A vertex of the static meshes (gx_mesh.c): the attributes pack geometry

@@ -19,7 +19,8 @@ typedef struct PortState {
     const char *dataDir;
     int scale;
     int winW, winH;          /* --window WxH (0: 640x480 times scale) */
-    int fullscreen;
+    int fullscreen;          /* PORT_DISPLAY_*: 0 windowed, 1 fullscreen (the Resolution row's mode),
+                              * 2 borderless (the desktop's size, no mode change) */
     int vsync;               /* wait for the display before a frame is shown:
                               * 1 on, 0 off (main_sdl.c, the Graphics menu) */
     int maxFps;              /* frames a second, 30 .. 480, 0 for unlimited: the
@@ -27,6 +28,12 @@ typedef struct PortState {
                               * Graphics menu) */
     int gamma;               /* the Graphics menu's Gamma bar, 0 .. 100, 50: none */
     int fov;                 /* the Graphics menu's FOV bar, 0 .. 100, 50: the game's */
+    int aniso;               /* anisotropic filtering: 0 off, else 4, 8 or 16 (graphics.cfg aniso;
+                              * the Advanced screen; Port_GfxAniso) */
+    int texSharp;            /* 1: the mip bias the game asks for (graphics.cfg texsharp=on; the
+                              * Advanced screen; Port_GfxTexSharp), 0: none */
+    int fpsHud;              /* 1: the frame rate strip (graphics.cfg fpshud=on; the Advanced
+                              * screen; hud.c) */
     int pcTexturesPC;        /* 1: the PC release's textures with its own colours, 0: the
                               * GameCube's (graphics.cfg pctextures; Port_PCTexturesLookGC) */
     int originalMainMenu;    /* 1: the main menu as the release has it, without the port's
@@ -36,6 +43,9 @@ typedef struct PortState {
                               * GameCube did (graphics.cfg splitlod; Port_SplitScreenCoarseLOD) */
     int mouseSteer;          /* 1: the PC release's mouse steering in races (graphics.cfg
                               * mousesteer=on; Port_MouseSteerOn, pad.c) */
+    int orbitCam;            /* 1: the right stick looks around the car and pressing it changes the
+                              * camera, 0: it changes the camera, as the release has it (graphics.cfg
+                              * orbitcam; Port_OrbitCamOn) */
     int substepBudget;       /* 1: the per-car substep budget (graphics.cfg substeps=on, the launcher's
                               * Settings; HWVX_SUBSTEPS overrides; Port_SubstepBudgetOn): each thing gets
                               * its own 12 contacts a frame, so one car wedged out of bounds cannot run
@@ -176,6 +186,13 @@ const char *Port_RendererGPUDriver(int r);  /* its SDL_GPU driver (NULL: OpenGL)
  * (SDL_GPUSupportsShaderFormats). */
 int Port_RendererAvailable(int r);
 void Port_GfxSetFullscreenMode(int w, int h);
+/* g_port.fullscreen, graphics.cfg "fullscreen=" and the Display row's choice */
+enum { PORT_DISPLAY_WINDOWED, PORT_DISPLAY_FULLSCREEN, PORT_DISPLAY_BORDERLESS, PORT_DISPLAY_COUNT };
+/* Texture filtering (gx_tex.c Sampler): the anisotropy, 0 (off), 4, 8 or 16
+ * (HWVX_ANISO overrides), and whether to apply the mip bias the game gives
+ * its textures (GXInitTexObjLOD's -1; HWVX_TEXSHARP=1 or 0 overrides). */
+int Port_GfxAniso(void);
+int Port_GfxTexSharp(void);
 /* The Max FPS choice, brought into the rate the retrace pacing allows. */
 int Port_GfxFrameRate(void);
 /* The Gamma row as the power the display copy raises each colour to (gx_gl.c,

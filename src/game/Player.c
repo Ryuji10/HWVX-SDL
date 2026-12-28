@@ -9,6 +9,7 @@
 #include "CarA.h"
 #include "World.h"
 #include "Nav.h"
+#include "Port_OrbitCam.h"
 
 
 /* Human players read the pad (Player_DefaultControlReader). */
@@ -578,6 +579,10 @@ s32 Player_DefaultControlReader(void *arg0) {
             }
         }
         Port_KeyboardActions(player);   /* port: the PC release's keys (Port_Keyboard.c) */
+        if (Port_PadStickClicked(player->device)) {   /* port: the right stick pressed: change camera */
+            player->down[12] = 0xFF;
+            player->buttonsHeld |= 0x1000;
+        }
         if (player->down[1]) {
             if (player->buttonsHeld) {
                 player->comboInputs[player->comboCount++] = player->buttonsHeld;
@@ -678,6 +683,9 @@ s32 Player_DefaultControlReader(void *arg0) {
                 }
                 break;
             case 5:
+                if (Port_OrbitStick(player)) {   /* port: it looks around instead (Port_OrbitCam.c) */
+                    break;
+                }
                 if (Timer_Interrupt300()) {
                     if (substickY > 40 || substickY < -40 || substickX > 40 || substickX < -40) {
                         player->down[12] = 0xFF;

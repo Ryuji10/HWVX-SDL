@@ -110,6 +110,7 @@ static void ParseArgs(int argc, char **argv) {
     g_port.maxFps = 60;
     g_port.gamma = 50;
     g_port.fov = 50;
+    g_port.orbitCam = 1;
     UseRenderer(PORT_RENDERER_AUTO);
     g_port.resScale = PORT_RESSCALE_DEFAULT;
 #ifdef SDL_PLATFORM_ANDROID
@@ -577,8 +578,9 @@ int Port_TryCreateWindow(SDL_WindowFlags flags) {
          * also stalls SDL_GPU on Metal) */
         SDL_RaiseWindow(g_port.window);
     }
-    /* a saved resolution is the display mode when fullscreen */
-    if (g_port.fullscreen && g_port.winW) {
+    /* a saved resolution is the display mode when fullscreen (borderless:
+     * none, the window covers the desktop as it is) */
+    if (g_port.fullscreen == PORT_DISPLAY_FULLSCREEN && g_port.winW) {
         Port_GfxSetFullscreenMode(g_port.winW, g_port.winH);
         SDL_SetWindowFullscreen(g_port.window, true);
     }

@@ -428,7 +428,8 @@ static void HashRemove(u32 image, u32 key, u32 hash) {
 }
 
 /* GXInitTexObj layout (gx.c): [0] image handle, [1] w<<16|h, [2] format,
- * [3] wrapS<<8|wrapT, [4] mipmap, [5] minFilt<<8|magFilt, [6] max LOD. */
+ * [3] wrapS<<8|wrapT, [4] mipmap, [5] minFilt<<8|magFilt, [6] max LOD,
+ * [7] LOD bias. */
 static void Sampler(const u32 *d, int levels, GXSampler *samp) {
     u32 minf = (d[5] >> 8) & 0xFF, magf = d[5] & 0xFF;
 
@@ -450,6 +451,19 @@ static void Sampler(const u32 *d, int levels, GXSampler *samp) {
     samp->wrapT = d[3] & 0xFF;
     if (samp->wrapS > 2) samp->wrapS = 0;
     if (samp->wrapT > 2) samp->wrapT = 0;
+    /* the Advanced screen's filtering, for the textures with mip levels: the
+     * worlds' and cars'. Menus and HUD art have none and stay as they are. */
+    samp->aniso = 0;
+    samp->lodBias = 0;
+    if (samp->mip == 2 && samp->minLinear && samp->magLinear) {
+        samp->aniso = (u8)Port_GfxAniso();
+        if (Port_GfxTexSharp()) {
+            f32 bias;
+
+            memcpy(&bias, &d[7], 4);
+            samp->lodBias = (s8)(SDL_clamp(bias, -4.0f, 4.0f) * 16.0f);
+        }
+    }
 }
 
 /* Least-recently-used resident entry; free slots (lastUse == 0) win. Only run

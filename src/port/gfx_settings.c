@@ -6,7 +6,10 @@
  *   current window size if it isn't one of them. Windowed it sets the window
  *   size, fullscreen the display mode. Any shape works: the renderer follows
  *   the window (gx_draw.c).
- * - Display: windowed or fullscreen.
+ * - Display: windowed, fullscreen (the Resolution row's display mode) or
+ *   borderless: a window over the whole desktop at the desktop's own size, no
+ *   mode change, so switching to other windows is quick. Resolution has no say
+ *   there; the resolution scale does.
  * - VSync: whether showing a frame waits for the display to have finished
  *   with the one before it. Off costs no game speed: the retrace pacing below
  *   still sets the rate, only the wait for the display goes.
@@ -26,6 +29,15 @@
  *   on screen, menus and movies too, but not the frames HWVX_DUMP saves.
  * - FOV: a bar like the volumes', -25% to +25% of the view of the camera the
  *   player is driving with (Port_GfxFovScale). Scripted shots keep their framing.
+ * - Anisotropic (the Advanced screen, graphics.cfg "aniso=0|4|8|16", default 0;
+ *   HWVX_ANISO overrides): anisotropic filtering of the textures with mip levels,
+ *   for ground and walls seen at an angle.
+ * - Texture sharpness (the Advanced screen, graphics.cfg "texsharp=on|off",
+ *   default off; HWVX_TEXSHARP=1 or 0 overrides): on, the mip bias of -1 the game
+ *   gives every texture with mip levels (Render_Texture_.c, GXInitTexObjLOD), one
+ *   level sharper. The port didn't apply it before, which is what off keeps.
+ * - Show FPS (the Advanced screen, graphics.cfg "fpshud=on|off", default off;
+ *   HWVX_FPSHUD=1 or 0 overrides): the frame rate strip (hud.c).
  * - PC textures (graphics.cfg only, no menu row yet): the colours the PC
  *   release's textures are drawn with, the GameCube's (default) or the PC's
  *   own, brighter ones (Port_PCTexturesLookGC).
@@ -48,6 +60,10 @@
  * - Mouse steering (graphics.cfg "mousesteer=on|off", default off, a row on
  *   the launcher's Settings page; HWVX_MOUSESTEER=1 or 0 overrides): the PC
  *   release's mouse controls in races (pad.c, Port_Keyboard.c).
+ * - Right stick (graphics.cfg "orbitcam=on|off", default on, a row on the
+ *   launcher's Settings page; HWVX_ORBITCAM=1 or 0 overrides): on, it looks
+ *   around the car; off, it changes the camera, as on the GameCube. Pressing it
+ *   in changes the camera either way (game/Port_OrbitCam.c, game/Player.c).
  * - Substep budget (graphics.cfg "substeps=on|off", default off, a row on the launcher's Settings
  *   page; HWVX_SUBSTEPS=1 or 0 overrides, and a round with more than PORT_PHYSICS_GUARD_CARS cars
  *   implies it whatever the row says): the release moves the world in substeps, one contact per
@@ -88,7 +104,8 @@
  *
  * The menu changes pending values; Port_GfxApply applies them when the menu
  * closes, so stepping through modes doesn't switch the display each time. The
- * two bars take effect at once, to judge them by, and are saved with the rest. */
+ * two bars and the Advanced screen's rows take effect at once, to judge them by,
+ * and are saved as their screen closes. */
 #include "port_internal.h"
 #include "Port_Mix.h"
 
@@ -237,6 +254,54 @@ int Port_GfxFrameRate(void) {
 }
 
 #define BAR_MIDDLE 50
+
+/* The Anisotropic row's choices, in menu order; its code variable is the index. */
+static const int s_anisoValues[] = { 0, 4, 8, 16 };
+#define NUM_ANISO ((int)(sizeof(s_anisoValues) / sizeof(s_anisoValues[0])))
+
+static u32 AnisoIndex(int n) {
+    int i;
+
+    for (i = 0; i < NUM_ANISO; i++) {
+        if (s_anisoValues[i] == n) {
+            return (u32)i;
+        }
+    }
+    return 0;
+}
+
+int Port_GfxAniso(void) {
+    static int env = -2;    /* -1: not set (asked per texture drawn) */
+
+    if (env == -2) {
+        const char *e = SDL_getenv("HWVX_ANISO");
+
+        env = e == NULL || *e == '\0' ? -1 : s_anisoValues[AnisoIndex(SDL_atoi(e))];
+    }
+    return env >= 0 ? env : g_port.aniso;
+}
+
+int Port_OrbitCamOn(void) {
+    static int env = -2;
+
+    if (env == -2) {
+        const char *e = SDL_getenv("HWVX_ORBITCAM");
+
+        env = e == NULL || *e == '\0' ? -1 : *e == '1';
+    }
+    return env >= 0 ? env : g_port.orbitCam;
+}
+
+int Port_GfxTexSharp(void) {
+    static int env = -2;
+
+    if (env == -2) {
+        const char *e = SDL_getenv("HWVX_TEXSHARP");
+
+        env = e == NULL || *e == '\0' ? -1 : *e == '1';
+    }
+    return env >= 0 ? env : g_port.texSharp;
+}
 
 /* Half a bar is one doubling of the power: 2 at the dark end, 1/2 at the bright. */
 f32 Port_GfxGammaPower(void) {
@@ -449,7 +514,7 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
             g_port.winW = w;
             g_port.winH = h;
         } else if (SDL_sscanf(line, "fullscreen=%d", &f) == 1 && !haveFullscreen) {
-            g_port.fullscreen = f != 0;
+            g_port.fullscreen = f == PORT_DISPLAY_BORDERLESS ? f : f != 0;
         } else if (SDL_sscanf(line, "vsync=%d", &v) == 1 && (v == 0 || v == 1) && !haveVSync) {
             g_port.vsync = v;
         } else if (SDL_sscanf(line, "fps=%d", &fps) == 1 && (fps >= 30 || fps == 0) && !haveFps) {
@@ -458,6 +523,16 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
             g_port.gamma = bar;
         } else if (SDL_sscanf(line, "fov=%d", &bar) == 1 && bar >= 0 && bar <= 100) {
             g_port.fov = bar;
+        } else if (SDL_sscanf(line, "aniso=%d", &bar) == 1) {
+            g_port.aniso = s_anisoValues[AnisoIndex(bar)];
+        } else if (SDL_strcmp(line, "texsharp=on") == 0) {
+            g_port.texSharp = 1;
+        } else if (SDL_strcmp(line, "texsharp=off") == 0) {
+            g_port.texSharp = 0;
+        } else if (SDL_strcmp(line, "fpshud=on") == 0) {
+            g_port.fpsHud = 1;
+        } else if (SDL_strcmp(line, "fpshud=off") == 0) {
+            g_port.fpsHud = 0;
         } else if (SDL_strcmp(line, "pctextures=pc") == 0) {
             g_port.pcTexturesPC = 1;
         } else if (SDL_strcmp(line, "pctextures=gc") == 0) {
@@ -478,6 +553,10 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
             g_port.mouseSteer = 1;
         } else if (SDL_strcmp(line, "mousesteer=off") == 0) {
             g_port.mouseSteer = 0;
+        } else if (SDL_strcmp(line, "orbitcam=on") == 0) {
+            g_port.orbitCam = 1;
+        } else if (SDL_strcmp(line, "orbitcam=off") == 0) {
+            g_port.orbitCam = 0;
         } else if (SDL_strcmp(line, "substeps=on") == 0) {
             g_port.substepBudget = 1;
         } else if (SDL_strcmp(line, "substeps=off") == 0) {
@@ -521,7 +600,7 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
 }
 
 static void SaveConfig(int w, int h, int full) {
-    char *path = ConfigPath(), buf[480];
+    char *path = ConfigPath(), buf[640];
     int n;
 
     if (path == NULL) {
@@ -530,14 +609,17 @@ static void SaveConfig(int w, int h, int full) {
     /* no resolution yet (the launcher saving before any window): none written */
     n = w > 0 && h > 0 ? SDL_snprintf(buf, sizeof(buf), "resolution=%dx%d\n", w, h) : 0;
     n += SDL_snprintf(buf + n, sizeof(buf) - (size_t)n,
-                     "fullscreen=%d\nvsync=%d\nfps=%d\ngamma=%d\nfov=%d\npctextures=%s\n"
-                     "mainmenu=%s\nsplitlod=%s\nmovies=%s\nmousesteer=%s\nsubsteps=%s\nfallfix=%s\n"
+                     "fullscreen=%d\nvsync=%d\nfps=%d\ngamma=%d\nfov=%d\n"
+                     "aniso=%d\ntexsharp=%s\nfpshud=%s\npctextures=%s\n"
+                     "mainmenu=%s\nsplitlod=%s\nmovies=%s\nmousesteer=%s\norbitcam=%s\nsubsteps=%s\nfallfix=%s\n"
                      "drawdist=%s\nstereo=%s\nrenderer=%s\n"
                      "resscale=%s\nresfilter=%s\nprompts=%s\n",
                      full, g_port.vsync, g_port.maxFps, g_port.gamma, g_port.fov,
+                     g_port.aniso, g_port.texSharp ? "on" : "off", g_port.fpsHud ? "on" : "off",
                      g_port.pcTexturesPC ? "pc" : "gc", g_port.originalMainMenu ? "original" : "port",
                      g_port.splitLodGC ? "gc" : "full", g_port.moviesOff ? "off" : "on",
                      g_port.mouseSteer ? "on" : "off",
+                     g_port.orbitCam ? "on" : "off",
                      g_port.substepBudget ? "on" : "off",
                      g_port.fallFix ? "on" : "off",
                      s_drawDistNames[g_port.drawDist >= 0 && g_port.drawDist < 3 ? g_port.drawDist : 0],
@@ -557,6 +639,15 @@ static void SaveConfig(int w, int h, int full) {
  * g_port, before the game's window exists. */
 void Port_GfxSaveConfig(void) {
     SaveConfig(g_port.winW, g_port.winH, g_port.fullscreen);
+}
+
+/* How the window is now, PORT_DISPLAY_*: g_port.fullscreen says which kind of
+ * fullscreen it was asked for. */
+static int CurrentDisplay(void) {
+    if (!(SDL_GetWindowFlags(g_port.window) & SDL_WINDOW_FULLSCREEN)) {
+        return PORT_DISPLAY_WINDOWED;
+    }
+    return g_port.fullscreen == PORT_DISPLAY_BORDERLESS ? PORT_DISPLAY_BORDERLESS : PORT_DISPLAY_FULLSCREEN;
 }
 
 static SDL_DisplayID Display(void) {
@@ -626,7 +717,7 @@ void Port_GfxMenuOpened(void) {
             s_pendingRes = (u32)i;
         }
     }
-    s_pendingFull = (SDL_GetWindowFlags(g_port.window) & SDL_WINDOW_FULLSCREEN) != 0;
+    s_pendingFull = (u32)CurrentDisplay();
     s_pendingVSync = g_port.vsync != 0;
     s_pendingFps = FpsIndex(g_port.maxFps);
 }
@@ -647,6 +738,9 @@ u32 Port_GfxGet(s32 id) {
     case PORT_CODEVAR_MAXFPS: return s_pendingFps;
     case PORT_CODEVAR_GAMMA: return (u32)g_port.gamma;
     case PORT_CODEVAR_FOV: return (u32)g_port.fov;
+    case PORT_CODEVAR_ANISO: return AnisoIndex(g_port.aniso);
+    case PORT_CODEVAR_TEXSHARP: return g_port.texSharp != 0;
+    case PORT_CODEVAR_FPSHUD: return g_port.fpsHud != 0;
     }
     return 0;
 }
@@ -659,7 +753,7 @@ void Port_GfxSet(s32 id, u32 value) {
         }
         break;
     case PORT_CODEVAR_DISPLAY:
-        s_pendingFull = value != 0;
+        s_pendingFull = value < PORT_DISPLAY_COUNT ? value : PORT_DISPLAY_WINDOWED;
         break;
     case PORT_CODEVAR_VSYNC:
         s_pendingVSync = value != 0;
@@ -675,23 +769,45 @@ void Port_GfxSet(s32 id, u32 value) {
     case PORT_CODEVAR_FOV:
         g_port.fov = value > 100 ? 100 : (int)value;
         break;
+    case PORT_CODEVAR_ANISO:
+        if (value < (u32)NUM_ANISO) {
+            g_port.aniso = s_anisoValues[value];
+        }
+        break;
+    case PORT_CODEVAR_TEXSHARP:
+        g_port.texSharp = value != 0;
+        break;
+    case PORT_CODEVAR_FPSHUD:
+        g_port.fpsHud = value != 0;
+        break;
     }
 }
 
-/* The other two rows' choice lists, for the menu to show. */
+/* The other rows' choice lists, for the menu to show. */
 u32 Port_GfxOptionCount(s32 id) {
     switch (id) {
-    case PORT_CODEVAR_VSYNC: return 2;
+    case PORT_CODEVAR_DISPLAY: return PORT_DISPLAY_COUNT;
+    case PORT_CODEVAR_VSYNC:
+    case PORT_CODEVAR_TEXSHARP:
+    case PORT_CODEVAR_FPSHUD: return 2;
     case PORT_CODEVAR_MAXFPS: return NUM_FPS;
+    case PORT_CODEVAR_ANISO: return NUM_ANISO;
     }
     return 0;
 }
 
 const char *Port_GfxOptionName(s32 id, u32 i) {
-    static const char *const vsyncNames[2] = { "Off", "On" };
+    static const char *const displayNames[PORT_DISPLAY_COUNT] = { "Windowed", "Fullscreen", "Borderless" };
+    static const char *const offOn[2] = { "Off", "On" };
+    static const char *const sharpNames[2] = { "Normal", "Sharp" };
+    static const char *const anisoNames[] = { "Off", "4x", "8x", "16x" };
 
     switch (id) {
-    case PORT_CODEVAR_VSYNC: return i < 2 ? vsyncNames[i] : "";
+    case PORT_CODEVAR_DISPLAY: return i < PORT_DISPLAY_COUNT ? displayNames[i] : "";
+    case PORT_CODEVAR_VSYNC:
+    case PORT_CODEVAR_FPSHUD: return i < 2 ? offOn[i] : "";
+    case PORT_CODEVAR_TEXSHARP: return i < 2 ? sharpNames[i] : "";
+    case PORT_CODEVAR_ANISO: return i < (u32)NUM_ANISO ? anisoNames[i] : "";
     case PORT_CODEVAR_MAXFPS: return i < NUM_FPS ? FpsNames()[i] : "";
     }
     return "";
@@ -710,7 +826,7 @@ void Port_GfxSetFullscreenMode(int w, int h) {
 /* The menu closes: apply what changed and save it. */
 void Port_GfxApply(void) {
     Res cur = Current(), r;
-    int full = (SDL_GetWindowFlags(g_port.window) & SDL_WINDOW_FULLSCREEN) != 0;
+    int full = CurrentDisplay();
     int rate;
 
     if (s_pendingFps >= NUM_FPS) {
@@ -733,12 +849,23 @@ void Port_GfxApply(void) {
         return;
     }
     r = s_modes[s_pendingRes];
+    if (s_pendingFull == PORT_DISPLAY_BORDERLESS) {
+        const SDL_DisplayMode *desk = SDL_GetDesktopDisplayMode(Display());
+
+        if (desk != NULL) {     /* its size is the desktop's, whatever Resolution says */
+            r.w = desk->w;
+            r.h = desk->h;
+        }
+    }
     if (r.w == cur.w && r.h == cur.h && (int)s_pendingFull == full) {
         SaveConfig(r.w, r.h, (int)s_pendingFull);
         return;
     }
-    Port_Log("graphics: %dx%d %s", r.w, r.h, s_pendingFull ? "fullscreen" : "windowed");
-    if (s_pendingFull) {
+    Port_Log("graphics: %dx%d %s", r.w, r.h, Port_GfxOptionName(PORT_CODEVAR_DISPLAY, s_pendingFull));
+    if (s_pendingFull == PORT_DISPLAY_BORDERLESS) {
+        SDL_SetWindowFullscreenMode(g_port.window, NULL);
+        SDL_SetWindowFullscreen(g_port.window, true);
+    } else if (s_pendingFull) {
         Port_GfxSetFullscreenMode(r.w, r.h);
         SDL_SetWindowFullscreen(g_port.window, true);
     } else {
@@ -749,6 +876,15 @@ void Port_GfxApply(void) {
     SDL_SyncWindow(g_port.window);
     g_port.fullscreen = (int)s_pendingFull;
     SaveConfig(r.w, r.h, (int)s_pendingFull);
+}
+
+/* The Advanced screen's rows took effect as they changed. */
+void Port_GfxAdvancedClosed(void) {
+    Res cur = Current();
+
+    Port_Log("graphics: anisotropic %d, textures %s, fps strip %s", g_port.aniso, g_port.texSharp ? "sharp" : "normal",
+             g_port.fpsHud ? "on" : "off");
+    SaveConfig(cur.w, cur.h, CurrentDisplay());
 }
 
 const f32 g_portResScales[PORT_RESSCALE_COUNT] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
