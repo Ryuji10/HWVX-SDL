@@ -32,6 +32,8 @@ typedef struct PortState {
                               * the Advanced screen; Port_GfxAniso) */
     int texSharp;            /* 1: the mip bias the game asks for (graphics.cfg texsharp=on; the
                               * Advanced screen; Port_GfxTexSharp), 0: none */
+    int reflections;         /* PORT_REFLECT_*: live car reflections (graphics.cfg reflections; the
+                              * Advanced screen; Port_ReflectSetting) */
     int fpsHud;              /* 1: the frame rate strip (graphics.cfg fpshud=on; the Advanced
                               * screen; hud.c) */
     int pcTexturesPC;        /* 1: the PC release's textures with its own colours, 0: the
@@ -51,6 +53,8 @@ typedef struct PortState {
                               * its own 12 contacts a frame, so one car wedged out of bounds cannot run
                               * the frame's shared cap out and freeze every other car. 0: the release's
                               * shared 102 (game/ThingManager.c). */
+    int discord;             /* 1: the Discord status (graphics.cfg discord=on, the launcher's Settings;
+                              * HWVX_DISCORD overrides; discord.h) */
     int fallFix;             /* 1: the out-of-world guard (graphics.cfg fallfix=on, the launcher's
                               * Settings; HWVX_FALLFIX overrides; Port_FallFixOn): a car that has
                               * left the world goes back to its start tile, which worlds without a
@@ -75,6 +79,8 @@ typedef struct PortState {
                               * and PS2 (Port_GCAirCamera, game/CameraManager.c) */
     int pcPan;               /* 1: the PC's pan law (graphics.cfg stereo=pc, the launcher's
                               * Settings; --pc-pan and HWVX_PC_PAN override it in Port_PCPan, game/Voice_.c) */
+    char texPack[64];        /* the texture pack's folder name, "" none (graphics.cfg texturepack=; game/Port_TexPack.c) */
+    int exportTextures;      /* --export-textures: every texture to PNG files, then exit (game/Port_TexPack.c) */
     const char *convertDir;  /* --convert-xdl DIR: convert the data to the .xdl cache there
                               * and exit (game/Port_Convert.c) */
     const char *program;     /* argv[0]: the launcher starts the converter with it */

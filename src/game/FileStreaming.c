@@ -11,6 +11,7 @@
 #include "Gfx.h"
 #include "World.h"
 #include "ThingManager.h"
+#include "Port_TexPack.h"
 
 extern StreamingPack *g_StreamingDataPacks[11];
 extern u32 g_MaxStreamingDataPacks[11];
@@ -803,6 +804,7 @@ void *FileStreaming_InitializeDataPack(u32 index, s32 type, s8 refresh)
         DataPack_RefreshPtrs(&pack->pack);
         Port_ContentFixScripts(&pack->pack, GETP(pack->name), type, pack->id);   /* port: an extra car's scripts */
         Port_ModsPackLoaded(&pack->pack, GETP(pack->name), (u32)type, pack->id); /* port: mods' patches and recipes */
+        Port_TexPackLoaded(&pack->pack, GETP(pack->name), (u32)type, pack->id);  /* port: a texture pack's pictures */
         Port_ProtoPackLoaded(&pack->pack, GETP(pack->name), (u32)type, pack->id); /* port: a prototype car in the release */
     }
     pack->refreshed = 1;

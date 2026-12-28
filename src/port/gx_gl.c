@@ -474,14 +474,22 @@ static void GL_TexUpload(void *tex, int fmt, int level, int w, int h, const u8 *
     StateReset();
 }
 
-/* GL_CopyEFB's texture, once it has its storage */
-static GLuint s_copyTex;
-static int s_copyW, s_copyH;
+/* GL_CopyEFB's textures, once they have their storage (the shadow mask's, and
+ * the live reflections': gx_tex.c) */
+#define NUM_COPIES 12
+static struct {
+    GLuint tex;
+    int w, h;
+} s_copies[NUM_COPIES];
 
 static void GL_TexDestroy(void *tex) {
     GLuint name = (GLuint)(uintptr_t)tex;
-    if (name == s_copyTex) {
-        s_copyTex = 0;
+    int i;
+
+    for (i = 0; i < NUM_COPIES; i++) {
+        if (name == s_copies[i].tex) {
+            s_copies[i].tex = 0;
+        }
     }
     glDeleteTextures(1, &name);
     StateReset();
@@ -1022,21 +1030,28 @@ static int GL_MaxTarget(void) {
  * copy reallocated a texture the size of the window each frame, which some
  * drivers do slowly. GL_TexDestroy forgets it. */
 static void GL_CopyEFB(void *tex, const int src[4]) {
-    static GLuint fbo;
-    int w = src[2] - src[0], h = src[3] - src[1];
+    static GLuint fbo, attached;
+    GLuint name = (GLuint)(uintptr_t)tex;
+    int w = src[2] - src[0], h = src[3] - src[1], i;
 
     if (fbo == 0) {
         glGenFramebuffers(1, &fbo);
     }
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    if ((GLuint)(uintptr_t)tex != s_copyTex || w != s_copyW || h != s_copyH) {
-        glBindTexture(GL_TEXTURE_2D, (GLuint)(uintptr_t)tex);
+    for (i = 0; i < NUM_COPIES - 1 && s_copies[i].tex != name && s_copies[i].tex != 0; i++) {
+    }
+    if (s_copies[i].tex != name || w != s_copies[i].w || h != s_copies[i].h) {
+        glBindTexture(GL_TEXTURE_2D, name);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (GLuint)(uintptr_t)tex, 0);
-        s_copyTex = (GLuint)(uintptr_t)tex;
-        s_copyW = w;
-        s_copyH = h;
+        s_copies[i].tex = name;
+        s_copies[i].w = w;
+        s_copies[i].h = h;
+        attached = 0;
+    }
+    if (attached != name) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, name, 0);
+        attached = name;
     }
     glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, s.fbo);
     /* GL rows are bottom-up, texture rows top-down: flip while copying */

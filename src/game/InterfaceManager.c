@@ -8,6 +8,7 @@
 #include "Gfx.h"
 #include "ThingManager.h"
 #include "AttachThing.h"
+#include "Port_CarGrid.h"
 
 /* The target arrow points at the override target, else the main one. */
 static inline Vector4 TargetArrow_GetTargetPos(void) {
@@ -1308,6 +1309,7 @@ void InterfaceManager_MoveInterface(Interface *iface, f32 dt) {
     s8 set;
     s8 wasHidden;
     s32 val;
+    s32 steps;
     u32 var;
     s32 k;
     u16 origTarget;
@@ -1553,10 +1555,14 @@ void InterfaceManager_MoveInterface(Interface *iface, f32 dt) {
                 }
             }
         }
+        if (Port_CarGridInput(iface, dt)) {   /* port: the grid of cars is open (Port_CarGrid.c) */
+            return;
+        }
         up = InterfaceManager_KeyPress((Interface *)iface, iface->input, 4);
         down = InterfaceManager_KeyPress((Interface *)iface, iface->input, 5);
         left = InterfaceManager_KeyPress((Interface *)iface, iface->input, 2);
         right = InterfaceManager_KeyPress((Interface *)iface, iface->input, 3);
+        steps = Port_SelectSteps(iface, up, down, &left, &right);   /* port: a select's shoulder buttons */
         iface->locked = 1;
         for (j = 0; GETP(iface->selected) != NULL && j < GETP(GETP(sel->def)->record)->numSteps; j++) {
             step = &GETP(GETP(GETP(sel->def)->record)->steps)[j];
@@ -1578,7 +1584,7 @@ void InterfaceManager_MoveInterface(Interface *iface, f32 dt) {
                     break;
                 }
                 if (!set) {
-                    iface->vars[var] += val;
+                    iface->vars[var] += val * Port_SelectScale(iface, var, steps);   /* port: was + val */
                 } else {
                     iface->vars[var] = val;
                 }
@@ -4025,6 +4031,9 @@ void InterfaceManager_RenderInterface(RenderInterface *iface) {
     }
     for (i = 0; i < iface->count; i++) {
         slot = &GETP(iface->slots)[i];
+        if (Port_CarGridHides((Interface *)iface, i)) {   /* port: under the grid of cars */
+            continue;
+        }
         if (iface->hasOffset) {
             saved = slot->pos;
             slot->pos.x += iface->offset.x;
@@ -4072,6 +4081,7 @@ void InterfaceManager_RenderInterface(RenderInterface *iface) {
             slot->pos = saved;
         }
     }
+    Port_CarGridDraw((Interface *)iface);   /* port: the grid, the shoulder buttons' names */
 }
 
 static inline void InterfaceManager_DrawDebugRect(Vector4 *corner, f32 w, f32 h) {

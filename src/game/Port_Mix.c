@@ -34,6 +34,7 @@
 #include "xdl.h"
 #include "Port_Mix.h"
 #include "Port_IfaceScan.h"
+#include "Port_TexPack.h"
 #include "Interface.h"
 
 static int InBlobOf(const PortIfaceScan *s, u32 off, u32 n) {
@@ -2102,6 +2103,7 @@ static void BuildArchive(const char *name, void *user) {
         memset(pack, 0, sizeof(DataPack));
         if (DataPack_LoadFile((char *)name, HND(pack), type, id) && GETP(pack->soundIDs) != NULL) {
             done++;
+            Port_TexPackExport(pack, name, type, id);      /* --export-textures with --mix */
         } else {
             b->failed++;
             Port_Log("mix: %s %s_%u did not load", name, s_typeNames[type], (unsigned)id);
@@ -2142,6 +2144,15 @@ int PortMix_ScanUi(void) {
     Port_MixArchives(CountArchive, &b);
     CollectUiRefs(&b);
     return Port_MixUiRefsSave(s_uiRefs, s_numUiRefs);
+}
+
+void PortMix_ExportAll(void) {
+    Build b;
+
+    memset(&b, 0, sizeof(b));
+    DataPack_EnableLoadingSounds(0);
+    Port_MixArchives(CountArchive, &b);
+    Port_MixArchives(BuildArchive, &b);
 }
 
 u32 PortMix_BuildAll(u32 *failed) {

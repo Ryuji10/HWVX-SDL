@@ -236,8 +236,22 @@ static void Widen(f32 *wx, f32 *wy) {
     *wy = s_efbH / a[3];
 }
 
+/* The live reflections' part of the EFB (gx.h). */
+static int s_target[4], s_targetOn;
+
+void GX_PortEfbSize(int *w, int *h) {
+    GX_DrawEfbSize(w, h);
+}
+
+void GX_PortSetTarget(const int *r) {
+    s_targetOn = r != NULL;
+    if (r != NULL) {
+        memcpy(s_target, r, sizeof(s_target));
+    }
+}
+
 void Port_ViewWiden(f32 *wx, f32 *wy) {
-    if (s_efbW == 0) {
+    if (s_efbW == 0 || s_targetOn) {
         *wx = *wy = 1.0f;
     } else {
         Widen(wx, wy);
@@ -383,6 +397,13 @@ static int MapViewport(GXDrawCall *dc, GXVSUniforms *vs) {
 
     dc->viewport[4] = g->viewport[4];
     dc->viewport[5] = g->viewport[5];
+    if (s_targetOn) {
+        dc->viewport[0] = (f32)(dc->scissor[0] = s_target[0]);
+        dc->viewport[1] = (f32)(dc->scissor[1] = s_target[1]);
+        dc->viewport[2] = (f32)(dc->scissor[2] = s_target[2] - s_target[0]);
+        dc->viewport[3] = (f32)(dc->scissor[3] = s_target[3] - s_target[1]);
+        return 1;
+    }
     if (!SplitScreen()) {
         dc->viewport[0] = dc->viewport[1] = 0.0f;
         dc->viewport[2] = (f32)s_efbW;
@@ -621,6 +642,27 @@ void GX_Draw(int prim, const GXVertex *v, u32 n) {
     Submit(&dc);
 }
 
+void GX_PortDrawQuads(const GXPortCorner *c, u32 n) {
+    static GXVertex *v;
+    static u32 cap;
+    u32 i;
+
+    if (n > cap) {
+        cap = n;
+        v = SDL_realloc(v, cap * sizeof(GXVertex));
+        SDL_memset(v, 0, cap * sizeof(GXVertex));
+    }
+    for (i = 0; i < n; i++) {
+        v[i].pos[0] = c[i].x;
+        v[i].pos[1] = c[i].y;
+        v[i].clr[0][0] = v[i].clr[0][1] = v[i].clr[0][2] = c[i].level;
+        v[i].clr[0][3] = 255;
+        v[i].tex[0][0] = c[i].u;
+        v[i].tex[0][1] = c[i].v;
+    }
+    GX_Draw(GX_QUADS, v, n);
+}
+
 /* A draw from a static mesh (gx_mesh.c): its vertices are already on the GPU. */
 void GX_DrawMesh(const GXMeshDraw *m) {
     GXDrawCall dc;
@@ -686,6 +728,10 @@ static void ClearEFB(void) {
     g_gxFrame.clears++;
     Color4(&g_gx.clearColor, c);
     g_gxr->clear(c, (f32)((g_gx.clearZ & 0xFFFFFF) / (f64)0xFFFFFF));
+}
+
+void GX_PortClear(void) {
+    ClearEFB();
 }
 
 /* Follows the window: a new size resizes the EFB (and clears it). */

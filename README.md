@@ -131,10 +131,51 @@ fullscreen; it is applied when you leave that menu and kept in `graphics.cfg`
 in the save folder. It also has Gamma and FOV bars, which take effect at once. Command-line options override it.
 Display also offers Borderless (`fullscreen=2`): a window over the whole desktop at
 the desktop's size, whatever Resolution says. The last row, Advanced, opens a second
-screen whose rows take effect at once: Anisotropic (`aniso=0|4|8|16`), Textures
+screen whose rows take effect at once: Anisotropic (`aniso=0|4|8|16`), Sharpness
 (`texsharp=off|on`; Sharp applies the mip bias of -1 the game itself asks for, which
-the port otherwise leaves out) and Show FPS (`fpshud=off|on`). All are off by
-default. `HWVX_ANISO=16` and `HWVX_TEXSHARP=1` override the first two for one run.
+the port otherwise leaves out), Textures (`texturepack=NAME`: a texture pack, below),
+Reflection (`reflections=off|low|high`, below) and Show FPS (`fpshud=off|on`). All are
+off by default. `HWVX_ANISO=16`, `HWVX_TEXSHARP=1` and `HWVX_REFLECTIONS=high` override
+theirs for one run.
+
+Live reflections (`src/game/Port_Reflect.c`): a car's shine is one fixed picture per
+track, looked up by which way each part faces on the screen. With Reflection on, the car
+the camera follows gets its real surroundings instead: the track, the other cars and
+the objects nearby are drawn again from the car's place in six directions, wrapped into
+the mirror ball the game expects, and handed to it in place of the fixed picture, so
+nothing changes in how the car itself is drawn and no renderer needs a shader for it.
+Paint reflects more at a glancing angle than straight on; chrome is a mirror. High draws
+every direction each frame (the one straight down every fourth), Low two of the six. The
+pictures are a fifth of the frame's height a side, 512 pixels at most. One view only: in
+split screen, and for the other cars, the shine stays the track's own.
+
+Discord status (off by default: Discord status on the launcher's Settings > Game page,
+`discord=on` in `graphics.cfg`; `HWVX_DISCORD=1` or `=0` for one run): the player's
+Discord profile shows the game with the mode and track ("Drag Race: Bay Street"), the car
+("Driving the Deora II") and the time since it started. It goes to the Discord app on the
+same computer (`src/port/discord.c`), which may be started before or after the game or
+not at all; the game itself sends nothing over the network for it and needs no Discord
+login or key. In multiplayer it says how many play, never who or at what address. The
+application it appears as is the build's: `-DHWVX_DISCORD_APP_ID=` with an Application ID
+from Discord's Developer Portal (public, not a key; empty builds without a status), or
+`HWVX_DISCORD_APP_ID` for one run. `src/game/Port_Presence.c` words it.
+
+Texture packs (`src/game/Port_TexPack.c`) are folders of PNG files drawn instead of the
+game's textures. They live in `texturepacks/` in the save folder
+(`HWVX_TEXTUREPACKS_DIR` elsewhere). The launcher's Mods page has the pack to use, a
+button that opens the folder, and Export textures, which writes every texture of the
+game that Play starts (one release's, or the mixed game's) into `texturepacks/_exported`
+and makes `My Pack` beside it, an empty pack with a README on filling it (`hwvx
+--export-textures` with `--data PATH` or `--mix RECIPE` does the same). A file stands
+for the texture its path names: `My Pack/HW_Cars/car_7/1.png` is
+`base://HW_Cars/car_7/texture/1`, the id mods and the editor use, on every release's
+data (the pairing table in `Port_MixPairs.c`), so one pack does for all of them. A
+picture can be any size up to 4096 a side; one with nothing see-through in it takes the
+alpha of the texture it replaces. `same.txt` lists the textures the game has copies of,
+so that one file changes them all. The files are read on threads of their own
+(`src/port/gx_texrep.c`) and the game's textures show until they are ready. Nothing but
+the drawing changes, so online play is not affected. `HWVX_TEXTUREPACK=NAME` chooses one
+for a run; `HWVX_TEXPACK_SYNC=1` waits for each file (tests).
 
 The menus match across the three releases' data: every main menu has One Player,
 Multi-Player, Load Game, Save Game, Options, Extras and a way out with a confirm
@@ -247,11 +288,24 @@ controls (recovered from its executable, see `src/game/Port_Keyboard.c`):
 Up accelerate, Down brake/reverse, Left/Right steer, W/S stunt flip
 forward/backward, A/D strafe/stunt roll, Shift power slide, Space fire,
 Ctrl change weapon, ` (grave) change camera, Escape pause. In menus: arrows,
-Enter to accept, Escape to go back, X for the X button (stats).
+Enter to accept, Escape to go back, X for the X button (the vehicle select's grid),
+Page Up / Page Down for the shoulder buttons.
 
-In a race the right stick looks around the car (`src/game/Port_OrbitCam.c`): the
-camera turns while it is pushed, stays where it is let go, and swings back behind the
-car after about a second of driving. Pressing the stick in changes the camera. This is
+The select screens are quicker to get around than the release's
+(`src/game/Port_CarGrid.c`). In every one the shoulder buttons or triggers jump along
+the strip (5 at a time, fewer in a short one), and holding left or right speeds up; the
+cars it passes aren't loaded. In the one-player vehicle select the four stats always
+show, and the button that showed them (X, "Info") opens a grid of every car instead,
+sized to fit them all (past 78 at 16:9, 70 at 4:3, it scrolls): the d-pad or stick
+moves, A goes back to the turntable at that car, B or the button again back to the one
+it was at. Cars still locked say how to get them. The cursor is the strip's own
+selection, so the save, the unlocks and what a race is given are as before.
+
+In a race the right stick looks around the car (`src/game/Port_OrbitCam.c`): held to
+the left or right, the camera swings quickly round that side to nearly the front of
+the car (150 degrees; out to the side in the views from the car), and swings back
+when it is let go; up and down tilt the view a little. Pressing the stick in changes
+the camera. This is
 for controller layouts that have Change Camera on the right stick, or nothing; one
 that steers or fires with it keeps that. The launcher's Settings > Controls has it as
 Right stick; `orbitcam=off` in `graphics.cfg` (or `HWVX_ORBITCAM=0`) gives the stick
@@ -931,6 +985,8 @@ Debugging aids:
   went from 4.4 to 2.0 ms of GPU. `HWVX_SHADOW_COPY=1` keeps the EFB copy (to
   compare; also used by a renderer without stencil, logged as `shadow mask:`);
   OpenGL's copy keeps its texture storage instead of reallocating it each frame.
+- `HWVX_REFLECT_STATS=1` logs, every 120 frames with live reflections on, their pictures'
+  size and what preparing them took (the CPU's part).
 - `HWVX_FPSHUD=1` (or Show FPS in the Graphics menu's Advanced screen; `=0` keeps it
   off) draws an on-screen overlay, top left: current FPS, the average since boot, and the 1% low; frame gaps over 250 ms (movies, loads) don't count.
 - `--show-position` (or `HWVX_POSHUD=1`) draws under it, per human player, the car's

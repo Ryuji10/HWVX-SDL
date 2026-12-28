@@ -210,6 +210,25 @@ void GX_PortDrawIndexed(const GXPortMesh *m, int prim, const u16 *idx, u32 count
  * (Port_InvalidateDisplayLists). */
 void GX_PortDrawGroup(const GXPortMesh *m, u32 group, u32 use);
 
+/* For the live reflections (game/Port_Reflect.c), before a frame's own drawing.
+ * GX_PortSetTarget: from now on everything goes to this part of the EFB (x0, y0,
+ * x1, y1, pixels), its projection as set, not widened for the window; NULL: as
+ * always. GX_PortClear: the clear that ends a frame. GX_PortDrawQuads: corners
+ * at z 0 with a grey level and texture 0's coordinates, 4 a quad, as if sent
+ * with GXBegin. GX_PortCopyLive: a part of the EFB to picture n (0 ..
+ * PORT_REFLECT_TEXTURES - 1), which stays until it is copied again;
+ * GX_PortLiveTexObj: a texture object for it. */
+typedef struct GXPortCorner {
+    f32 x, y, u, v;
+    u8 level;
+} GXPortCorner;
+void GX_PortEfbSize(int *w, int *h);
+void GX_PortSetTarget(const int *r);
+void GX_PortClear(void);
+void GX_PortDrawQuads(const GXPortCorner *c, u32 n);
+void GX_PortCopyLive(int n, const int src[4]);
+void GX_PortLiveTexObj(GXTexObj *obj, int n, int size);
+
 #ifdef __cplusplus
 }
 #endif

@@ -11,7 +11,8 @@ int Port_Converting(void);
  * with the cache (xdl.c) recording into `outDir`, then writes the manifest
  * there. `source`: the place as the player gave it, for the manifest.
  * Progress goes to stdout, a line a pack: "@convert DONE TOTAL NAME".
- * Returns 0, or 1 after an "@error TEXT" line. */
+ * Returns 0, or 1 after an "@error TEXT" line. While Port_TexPackExporting (Port_TexPack.h) the
+ * packs' textures are written to PNG files instead: no cache, no manifest. */
 int Port_ConvertRun(const char *dataDir, const char *source, const char *outDir);
 
 /* The manifest a finished conversion leaves in its folder: what was

@@ -328,7 +328,25 @@ if(HWVX_DEFAULT_RENDERER)
     target_compile_definitions(hwvx PRIVATE HWVX_DEFAULT_RENDERER="${HWVX_DEFAULT_RENDERER}")
 endif()
 
+# The Discord status (src/port/discord.c): the application the player's profile
+# shows, by its ID from Discord's Developer Portal (public). Empty: none.
+set(HWVX_DISCORD_APP_ID "1587048725644320918" CACHE STRING "Discord application ID for the status")
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/port/discord.c PROPERTIES
+    COMPILE_DEFINITIONS HWVX_DISCORD_APP_ID="${HWVX_DISCORD_APP_ID}")
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/port/main_sdl.c PROPERTIES
+    COMPILE_DEFINITIONS HWVX_VERSION_STRING="${HWVX_VERSION}")
+
 if(WIN32)
+    # What Windows shows it as (Explorer, the taskbar, Task Manager, the Game
+    # Bar, the graphics settings): its icon, name and version.
+    enable_language(RC)
+    string(REGEX MATCHALL "[0-9]+" HWVX_VERSION_NUMBERS "${HWVX_VERSION}")
+    list(APPEND HWVX_VERSION_NUMBERS 0 0 0 0)
+    list(SUBLIST HWVX_VERSION_NUMBERS 0 4 HWVX_VERSION_NUMBERS)
+    list(JOIN HWVX_VERSION_NUMBERS "," HWVX_VERSION_COMMAS)
+    configure_file(${CMAKE_SOURCE_DIR}/packaging/windows/hwvx.rc.in ${CMAKE_BINARY_DIR}/hwvx.rc @ONLY)
+    target_sources(hwvx PRIVATE ${CMAKE_BINARY_DIR}/hwvx.rc)
+
     # A GUI program: no console window. Logs go to SDL's log output; errors
     # show in a message box (Port_Fatal).
     option(HWVX_CONSOLE "Windows: keep the console window for logs" OFF)

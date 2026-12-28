@@ -79,6 +79,8 @@
 #include "common.h"
 #include "Port_Content.h"
 #include "Interface.h"
+#include "Port_CarGrid.h"
+#include "Port_TexPack.h"
 #include "Port_Online.h"
 #include "Port_BattleAI.h"
 #include "Port_BattleItems.h"
@@ -296,7 +298,9 @@ static const struct {
     s32 codeVar;                        /* its choices: Port_GfxOptionCount/Name */
 } s_advRowDefs[] = {
     { "Anisotropic", PORT_CODEVAR_ANISO },
-    { "Textures", PORT_CODEVAR_TEXSHARP },   /* Normal / Sharp; a longer label runs into its value */
+    { "Sharpness", PORT_CODEVAR_TEXSHARP },  /* of the textures: Normal / Sharp */
+    { "Textures", PORT_CODEVAR_TEXPACK },   /* Original, or a texture pack; a longer label runs into the arrow */
+    { "Reflection", PORT_CODEVAR_REFLECT },   /* live, on the car: Off / Low / High; an "s" would touch the arrow */
     { "Show FPS", PORT_CODEVAR_FPSHUD },
 };
 #define ADV_ROWS ((u32)(sizeof(s_advRowDefs) / sizeof(s_advRowDefs[0])))
@@ -661,6 +665,7 @@ static void BuildAdvancedScreen(const InterfaceHeader *opt, const IfaceObjectDef
     const IfaceConditionList *footer = GETP(objs[o->footerLeftRight].conditions);
     u32 i, k;
 
+    Port_TexPacksScan();        /* the packs there now, for its row */
     s_adv = *opt;
     memcpy(s_advObjs, objs, o->numObjects * sizeof(IfaceObjectDef));
     SETP(s_adv.objects, s_advObjs);
@@ -2931,6 +2936,7 @@ void Port_MenuPatch(InterfaceHeader *h) {
     Port_MenuDump(h);        /* HWVX_MENUDUMP: the screens as the pack has them */
     Port_ContentPatchInterface(h);   /* the car, track and item ranges: the registry's counts */
     Port_CarouselPatch(h);   /* world, car and weapon select: more windows */
+    Port_CarGridPatch(h);    /* the vehicle select's stats and grid */
     PatchPauseMenu(h);
     PatchBattleOptions(h);
     PatchKillRanges(h);   /* the kill target and kill counts: the screens' 30/35 up to 99 */

@@ -4,6 +4,7 @@
 #include "Port_Content.h"
 #include "Port_Online.h"
 #include "Port_Level.h"
+#include "Port_Reflect.h"
 #include "CarA.h"
 #include "World.h"
 #include "AI.h"
@@ -672,6 +673,9 @@ s32 StateGamePlay_Heartbeat(void) {
         }
     }
     ShowStats_BeginScene();
+    if (Port_ReflectFrame()) {   /* port: live car reflections, off by default */
+        Gfx_BeginScene();
+    }
     ProcessManager_Render(g_bRenderWorld);
     if (g_pauseState != 0) {
         colour[1] = 0;
@@ -679,6 +683,7 @@ s32 StateGamePlay_Heartbeat(void) {
         Gfx_ScreenOverlay(colour, 0);
     }
     ShowStats_EndScene();
+    Port_ReflectFrameDone();   /* port */
     if (g_bExitStateGamePlay && !IsLoadingThreadRunning()) {
         if (!s_roundOverLogged) {   /* EXPERIMENT */
             s_roundOverLogged = 1;

@@ -1,5 +1,6 @@
 #include "common.h"
 #include "viewer.h"
+#include "Port_Presence.h"
 
 int Port_Converting(void);
 
@@ -71,6 +72,7 @@ s32 Main_Loop(void) {
     }
     GameSettings_PortAutoSaveUnlocks();   /* port: autosave after unlocks */
     Port_OnlineHeartbeat();               /* port: online session (Port_Online.c) */
+    Port_PresenceFrame();                 /* port: the Discord status, off by default (Port_Presence.c) */
     return Heartbeat_Process();
 }
 

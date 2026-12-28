@@ -5,6 +5,7 @@
 #include "Interface.h"
 #include "WildCard.h"
 #include "Port_Proto.h"
+#include "Port_Reflect.h"
 
 
 typedef struct AnimKeyFrame {
@@ -1411,6 +1412,7 @@ void CarA_Draw(CarA *car)
             return;
         }
     }
+    Port_ReflectCarBegin(car);   /* port: live reflections for the followed car */
     CarA_DrawScript(car);
     if (GETP(GETP(car->vehicleIface)->reflectionGeom) != NULL && StateManager_CurrState() == 5) {
         mtx = *THING_MTX(&car->base);
@@ -1422,6 +1424,7 @@ void CarA_Draw(CarA *car)
     g_pNoRayCollideThing = car;
     MotionState_DrawSlaves(&car->motionState, 0);
     g_pNoRayCollideThing = NULL;
+    Port_ReflectCarEnd();
 #undef g_pNoRayCollideThing
 }
 

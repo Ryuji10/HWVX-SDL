@@ -6,7 +6,9 @@
 #include "Port_Mix.h"
 #include "xdl.h"
 #include "../game/include/Port_Convert.h"
+#include "../game/include/Port_TexPack.h"
 #include "../game/include/Port_Mods.h"
+#include "discord.h"
 
 #include <SDL3/SDL_main.h>
 #include <stdio.h>
@@ -152,6 +154,8 @@ static void ParseArgs(int argc, char **argv) {
             g_port.launcher = 1;
         } else if (SDL_strcmp(argv[i], "--convert-xdl") == 0 && i + 1 < argc) {
             g_port.convertDir = argv[++i];
+        } else if (SDL_strcmp(argv[i], "--export-textures") == 0) {
+            g_port.exportTextures = 1;
         } else if (SDL_strcmp(argv[i], "--install-mod") == 0 && i + 1 < argc) {
             char err[256];   /* a .xmod into the mods folder (Port_Mods.c), then exit */
 
@@ -211,6 +215,8 @@ static void ParseArgs(int argc, char **argv) {
             SDL_Log("  --mix-build RECIPE  convert all of its packs into the cache, then quit");
             SDL_Log("  --convert-xdl DIR  convert every pack of --data PATH to the .xdl cache in DIR");
             SDL_Log("                   and exit (what the launcher's Convert page runs)");
+            SDL_Log("  --export-textures  write every texture of the game to PNG files in the texture packs");
+            SDL_Log("                   folder and exit (with --data or --mix; the launcher's Mods page)");
             SDL_Log("  --install-mod FILE  unpack a .xmod package into the mods folder and exit");
             exit(1);
         }
@@ -557,7 +563,7 @@ static void FindDataDir(void) {
 
 int Port_TryCreateWindow(SDL_WindowFlags flags) {
     flags |= SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (g_port.convertDir != NULL || Port_MixBuilding() || s_mixScan) {
+    if (g_port.convertDir != NULL || g_port.exportTextures || Port_MixBuilding() || s_mixScan) {
         flags |= SDL_WINDOW_HIDDEN;     /* converting: nothing is shown */
         g_port.fullscreen = 0;
     }
@@ -685,6 +691,17 @@ static u32 Port_ArenaSize(void) {
 
 /* ---- main -------------------------------------------------------------- */
 
+#ifdef _WIN32
+/* A laptop with two graphics chips: NVIDIA's and AMD's drivers start a program
+ * that exports these on the fast one. */
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+#endif
+
+#ifndef HWVX_VERSION_STRING
+#define HWVX_VERSION_STRING "dev"
+#endif
+
 static const char *s_convertSource;
 
 /* Boot split out of main() so an embedder (HWVX-Godot's GDExtension host)
@@ -695,9 +712,12 @@ int hwvx_boot(int argc, char **argv) {
                                          * killed or crashed run still leaves it */
     Port_LogToRedirectedStderr();   /* Windows: a pipe given (the editor) gets the log */
     ParseArgs(argc, argv);
-    if (g_port.convertDir != NULL || (s_mixRecipe != NULL && (s_mixBuild || s_mixScan))) {
+    if (g_port.convertDir != NULL || g_port.exportTextures || (s_mixRecipe != NULL && (s_mixBuild || s_mixScan))) {
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");  /* the converter shows nothing: no Dock icon either */
     }
+    /* what the system lists it as (a volume mixer, a graphics driver): a game */
+    SDL_SetAppMetadata("Hot Wheels: Velocity X", HWVX_VERSION_STRING, NULL);
+    SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_TYPE_STRING, "game");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         Port_Fatal("SDL_Init failed: %s", SDL_GetError());
     }
@@ -709,6 +729,8 @@ int hwvx_boot(int argc, char **argv) {
         s_convertSource = g_port.dataDir;
         Xdl_Use(g_port.convertDir, 0, 1);
         Port_ConvertBegin();
+    } else if (g_port.exportTextures) {
+        Port_ConvertBegin();    /* no state of the game runs */
     } else if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {  /* no sound is not fatal (ax.c runs silently) */
         Port_Log("audio: %s", SDL_GetError());
     }
@@ -769,6 +791,25 @@ int hwvx_boot(int argc, char **argv) {
         /* --mix-scan: the builder's first pass alone, for a mixed game played unbuilt */
         exit(PortMix_ScanUi() ? 0 : 1);
     }
+    if (g_port.exportTextures) {
+        int files = -1;
+
+        if (Disc_IsOpen() && !Port_MixActive()) {
+            printf("@error a disc image's textures are not exported: extract its files\n");
+        } else if (Port_TexPackExportBegin()) {
+            if (Port_MixActive()) {
+                PortMix_ExportAll();
+                files = Port_TexPackExportEnd();
+            } else if (Port_ConvertRun(g_port.dataDir, g_port.dataDir, NULL) == 0) {
+                files = Port_TexPackExportEnd();
+            }
+        }
+        if (files >= 0) {
+            printf("@exported %d\n", files);
+        }
+        fflush(stdout);
+        _Exit(files < 0);
+    }
     if (g_port.convertDir != NULL) {
         int failed = Disc_IsOpen() ? 1 : Port_ConvertRun(g_port.dataDir, s_convertSource, g_port.convertDir);
 
@@ -798,6 +839,7 @@ int hwvx_step(void) {
 
 /* Undo hwvx_boot: the game's shutdown, the renderer, the window, SDL. */
 void hwvx_shutdown(void) {
+    Port_DiscordStop();
     Main_Shutdown();
     Main_Shutdown_NGC();
 

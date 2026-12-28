@@ -190,6 +190,9 @@ void Port_TunnelStop(void);
 int Port_AllCheats(void);
 /* port.c: the player's folder, SDL's pref path or HWVX_PREF_DIR (SDL_free it). */
 char *Port_PrefPath(void);
+/* The texture pack chosen (graphics.cfg texturepack=): its folder's name, "" for none. */
+const char *Port_TexPackSetting(void);
+void Port_TexPackSet(const char *name);
 /* fileio.c: `size` bytes to `path`, on the disk before it returns; `from`
  * renamed over `to`, replacing it (Windows too). 1 on success, else SDL_GetError. */
 int Port_WriteFileSynced(const char *path, const void *data, size_t size);
@@ -259,6 +262,8 @@ void Port_TexturesWiden(void);
 #define PORT_PROMPT_TEXTURES 16
 /* Past those, a mod's own pictures (game/Port_ModImages.c): texture objects only. */
 #define PORT_MOD_IMAGE_TEXTURES 32
+/* Past those, the live reflections' pictures (game/Port_Reflect.c): texture objects only. */
+#define PORT_REFLECT_TEXTURES 9
 /* The PC release's texture formats (pack header u16 0) as Texture.format
  * (Render_Texture_.c) once Port_Data.c has read them: PORT_TEX_PC | format,
  * clear of the GameCube's 0-4. gx_tex.c decodes them as port-only GX formats,
@@ -329,6 +334,12 @@ int Port_OrbitCamOn(void);
 /* The right stick of the pad on port `chan` (0-3) was pressed in, since this
  * was last asked and in the last few frames; the GameCube's had no button there. */
 int Port_PadStickClicked(s32 chan);
+/* The shoulder buttons and triggers of the pad on port `chan`, and Page Up and
+ * Page Down on port 0: -1 left held, 1 right, 0 neither; and what to call them
+ * for the interface pad `input` (-1: the device last used). For the select
+ * screens (game/Port_CarGrid.c). */
+int Port_PadPage(s32 chan);
+const char *Port_PadPageName(s32 input, int right);
 void Port_MouseSteerWant(int racing);
 u32 Port_MouseSteerRead(f32 *dx, f32 *dy);
 /* The two physics guards below share one rule. Each is a row on the launcher's Settings page and
@@ -425,7 +436,9 @@ void Port_InvalidateDisplayLists(const void *p, u32 size);
 #define PORT_CODEVAR_ANISO 0x1006       /* index into the anisotropic filtering choices */
 #define PORT_CODEVAR_TEXSHARP 0x1007    /* 0 normal, 1 sharp: the mip bias the game asks for */
 #define PORT_CODEVAR_FPSHUD 0x1008      /* 0 off, 1 on: the frame rate strip (hud.c) */
-#define PORT_IS_CODEVAR(id) ((id) >= PORT_CODEVAR_RESOLUTION && (id) <= PORT_CODEVAR_FPSHUD)
+#define PORT_CODEVAR_TEXPACK 0x1009     /* 0 off, else a texture pack (game/Port_TexPack.c) */
+#define PORT_CODEVAR_REFLECT 0x100A     /* PORT_REFLECT_*: live car reflections (game/Port_Reflect.c) */
+#define PORT_IS_CODEVAR(id) ((id) >= PORT_CODEVAR_RESOLUTION && (id) <= PORT_CODEVAR_REFLECT)
 /* Options' "Handling" row (Port_Menu.c): 0 the cars' own, 1 the PC's third mode
  * (GeneralGameSettings audio.handling 2; in the save, unlike the above). */
 #define PORT_CODEVAR_HANDLING 0x1010
@@ -446,7 +459,7 @@ void Port_InvalidateDisplayLists(const void *p, u32 size);
 #define PORT_ROLE_GAMMA_BAR 105
 #define PORT_ROLE_FOV_BAR 106
 #define PORT_EVENT_SLIDER 0x40
-#define PORT_MAX_CHOICES 10              /* the widest of those choice lists */
+#define PORT_MAX_CHOICES 24              /* the widest of those choice lists */
 u32 Port_GfxGet(s32 id);
 void Port_GfxSet(s32 id, u32 value);
 void Port_GfxMenuOpened(void);

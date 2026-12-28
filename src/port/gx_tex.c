@@ -22,6 +22,7 @@
  * other with the same content (the cars' and worlds' copies of a texture). */
 #include "gx_render.h"
 #include "gx_texmod.h"
+#include "gx_texrep.h"
 
 enum {
     TF_I4 = 0, TF_I8 = 1, TF_IA4 = 2, TF_IA8 = 3, TF_RGB565 = 4, TF_RGB5A3 = 5,
@@ -38,6 +39,8 @@ typedef struct TexData {
     u32 bytes;      /* GPU memory */
     u32 rgba;       /* the same as RGBA8 */
     u8 gxr;         /* GXR_TEX_* */
+    u8 levels;      /* a texture pack's (0: the game's own), and its size */
+    int w, h;
 } TexData;
 
 typedef struct TexEntry {
@@ -541,6 +544,39 @@ int GX_TexCopyStencil(void *dest) {
     return 1;
 }
 
+/* Port_Reflect.c's pictures: copies of parts of the EFB that stay until they
+ * are copied again. A texture object with the image LIVE_IMAGE + n (no handle:
+ * past the arena and the slots after it) samples picture n. */
+#define LIVE_IMAGE 0xFFFFFF00u
+#define NUM_LIVE PORT_REFLECT_TEXTURES
+static struct {
+    void *tex;
+    int w, h;
+} s_live[NUM_LIVE];
+
+void GX_PortLiveTexObj(GXTexObj *obj, int n, int size) {
+    static u8 none[4];
+
+    GXInitTexObj(obj, none, (u16)size, (u16)size, 6, 0, 0, 0);
+    obj->dummy[0] = LIVE_IMAGE + (u32)n;
+}
+
+void GX_PortCopyLive(int n, const int src[4]) {
+    int w = src[2] - src[0], h = src[3] - src[1];
+
+    if (s_live[n].tex == NULL || s_live[n].w != w || s_live[n].h != h) {
+        if (s_live[n].tex != NULL) {
+            g_gxr->texDestroy(s_live[n].tex);
+        }
+        s_live[n].tex = g_gxr->texCreate(GXR_TEX_RGBA8, w, h, 1);
+        s_live[n].w = w;
+        s_live[n].h = h;
+    }
+    if (s_live[n].tex != NULL) {
+        g_gxr->copyEFB(s_live[n].tex, src);
+    }
+}
+
 int GX_TexIsCopy(const GXTexObj *obj) {
     return s_copy.image != 0 && obj->dummy[0] == s_copy.image;
 }
@@ -779,6 +815,7 @@ static TexData *Acquire(int fmt, const u8 *image, int w, int h, int levels, int 
         return NULL;
     }
     d->content = content;
+    d->levels = 0;
     d->refs = 1;
     d->rgba = 0;
     for (l = 0; l < levels; l++) {
@@ -915,7 +952,7 @@ static void KeepToBudget(u32 keep) {
 
         budget = (u64)(mb > 0 ? mb : 512) << 20;
     }
-    while (s_stats.bytes > budget) {
+    while (s_stats.bytes > (g_gxTexReps != 0 ? budget * 2 : budget)) {   /* a texture pack's are bigger */
         /* the least recently used texture (LruPick prefers an empty entry: with one free
          * the budget was never kept) */
         u32 i = LruPickUsed();
@@ -932,15 +969,145 @@ static void KeepToBudget(u32 keep) {
     }
 }
 
+/* A texture pack's picture for the texture object (gx_texrep.h), or NULL: not
+ * read yet (the texture draws as it is until then), or no file for it. Cached
+ * as the game's own are: per address, sharing the GPU's by content. */
+#define REP_HASH 0x5EB0u
+#define REP_BURST (24u << 20)   /* bytes uploaded in a burst, so that a view full of new ones doesn't stall */
+
+static void *RepTex(int file, const GXTexObj *obj, u32 sizeKey, const GXTexMod *mod, GXSampler *samp) {
+    static u64 burstAt;
+    static u32 burst;
+    const u32 *d = obj->dummy;
+    u32 key = GX_TexRepKey(file) ^ (mod != NULL ? mod->key : 0) ^ sizeKey, i, k;
+    u64 content = (u64)GX_TexRepKey(file) << 32 ^ (mod != NULL ? mod->key : 0) ^ 0x7E9AC0DEull << 8;
+    TexData *data = NULL, *room = NULL;
+    TexEntry *e;
+
+    i = HashFind(d[0], key, REP_HASH);
+    if (i == TEX_CACHE) {
+        for (k = 0; k < TEX_CACHE && data == NULL; k++) {
+            if (s_data[k].refs != 0 && s_data[k].levels != 0 && s_data[k].content == content) {
+                data = &s_data[k];
+            } else if (s_data[k].refs == 0 && room == NULL) {
+                room = &s_data[k];
+            }
+        }
+        if (data == NULL) {
+            const GXTexRepImage *img;
+            const u8 *p;
+            u8 *alpha = NULL;
+            int aw = 0, ah = 0, l, w, h;
+            GXPortTexInfo info;
+            u64 now = SDL_GetTicks();
+
+            if (!GX_PortTexObjInfo(obj, &info)) {
+                return NULL;
+            }
+            if (GX_TexRepWants(file)) {     /* the texture's own alpha, for a file without any */
+                u8 *rgba = SDL_malloc((size_t)info.w * info.h * 4);
+                int opaque = 1, n = info.w * info.h;
+
+                if (rgba != NULL && GX_PortDecodeTexObj(obj, 0, rgba)) {
+                    for (l = 0; l < n; l++) {
+                        opaque &= rgba[l * 4 + 3] == 255;
+                    }
+                    if (!opaque) {
+                        for (l = 0; l < n; l++) {
+                            rgba[l] = rgba[l * 4 + 3];
+                        }
+                        alpha = rgba;
+                        rgba = NULL;
+                        aw = info.w;
+                        ah = info.h;
+                    }
+                }
+                SDL_free(rgba);
+            }
+            img = GX_TexRepTake(file, alpha, aw, ah, info.fmt < GX_TF_PORT ? GX_TEXREP_PLAIN :
+                                info.squared ? GX_TEXREP_SQUARED : GX_TEXREP_BRIGHT);
+            if (img == NULL || room == NULL) {
+                return NULL;
+            }
+            if (now - burstAt >= 6) {
+                burstAt = now;
+                burst = 0;
+            } else if (burst >= REP_BURST) {
+                return NULL;                /* the next frame's */
+            }
+            if (mod != NULL) {
+                GX_TexModApply(mod, img->px, (int)img->texels, 1);
+            }
+            data = room;
+            data->tex = g_gxr->texCreate(GXR_TEX_RGBA8, img->w, img->h, img->levels);
+            if (data->tex == NULL) {
+                return NULL;
+            }
+            for (l = 0, p = img->px, w = img->w, h = img->h; l < img->levels; l++) {
+                g_gxr->texUpload(data->tex, GXR_TEX_RGBA8, l, w, h, p);
+                p += (size_t)w * h * 4;
+                w = w > 1 ? w / 2 : 1;
+                h = h > 1 ? h / 2 : 1;
+            }
+            data->gxr = GXR_TEX_RGBA8;
+            data->content = content;
+            data->levels = (u8)img->levels;
+            data->w = img->w;
+            data->h = img->h;
+            data->bytes = data->rgba = img->texels * 4;
+            data->refs = 0;
+            burst += data->bytes;
+            s_stats.created++;
+            s_stats.decoded++;
+            s_stats.textures++;
+            s_stats.bytes += data->bytes;
+            GX_TexRepDone(file);
+        }
+        data->refs++;
+        s_stats.rgbaBytes += data->rgba;
+        i = LruPick();
+        e = &s_cache[i];
+        if (e->data != NULL) {
+            HashRemove(e->image, e->key, e->hash);
+            Release(e->data);
+        }
+        e->data = data;
+        e->image = d[0];
+        e->key = key;
+        e->hash = REP_HASH;
+        s_imgLo = d[0] < s_imgLo ? d[0] : s_imgLo;
+        s_imgHi = d[0] > s_imgHi ? d[0] : s_imgHi;
+        e->lastUse = s_useClock;
+        HashInsert(i, d[0], key, REP_HASH);
+        KeepToBudget(i);
+    }
+    e = &s_cache[i];
+    e->lastUse = s_useClock;
+    if (samp->mip == 0 && samp->minLinear && e->data->levels > 1 &&
+        (e->data->w > (int)(d[1] >> 16) || e->data->h > (int)(d[1] & 0xFFFF))) {
+        /* bigger than a texture that had no smaller levels (the menus' and HUD's): drawn at the
+         * same size it would shimmer without them; half a level sharper than usual, as that was */
+        samp->mip = 2;
+        samp->lodBias = -8;
+    }
+    return e->data->tex;
+}
+
 void *GX_TexGet(const GXTexObj *obj, GXSampler *samp) {
     const u32 *d = obj->dummy;
-    u8 *image = PTR(d[0]);
+    u8 *image;
     int w = (int)(d[1] >> 16), h = (int)(d[1] & 0xFFFF), fmt = (int)d[2];
     int levels = 1, squared;
     u32 key = d[1] ^ (u32)fmt * 0x9E3779B1u, hash, oldest = 0, i;   /* fmt: up to the port's 0x4F */
     u64 t0;
     const GXTexMod *mod;
 
+    if (d[0] - LIVE_IMAGE < NUM_LIVE) {
+        Sampler(d, 1, samp);
+        samp->minLinear = samp->magLinear = 1;
+        return s_live[d[0] - LIVE_IMAGE].tex;
+    }
+    image = PTR(d[0]);
     if (image == NULL || w == 0 || h == 0 || w > PORT_MAX_TEX_SIZE || h > PORT_MAX_TEX_SIZE) {
         return NULL;
     }
@@ -970,8 +1137,16 @@ void *GX_TexGet(const GXTexObj *obj, GXSampler *samp) {
     if (mod != NULL) {
         key ^= mod->key;
     }
-    hash = Hash(image, LevelSize(fmt, w, h) < 256 ? LevelSize(fmt, w, h) : 256) ^ (u32)levels;
     s_useClock++;
+    if (g_gxTexReps != 0) {     /* a texture pack's picture (gx_texrep.h) */
+        int file = GX_TexRepFind(d[0]);
+        void *tex = file != 0 ? RepTex(file - 1, obj, d[1], mod, samp) : NULL;
+
+        if (tex != NULL) {
+            return tex;
+        }
+    }
+    hash = Hash(image, LevelSize(fmt, w, h) < 256 ? LevelSize(fmt, w, h) : 256) ^ (u32)levels;
     i = HashFind(d[0], key, hash);
     if (i != TEX_CACHE) {
         s_cache[i].lastUse = s_useClock;

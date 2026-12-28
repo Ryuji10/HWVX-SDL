@@ -122,6 +122,38 @@ int Port_PadStickClicked(s32 chan) {
     return clicked;
 }
 
+static int s_autoPage;     /* HWVX_AUTOINPUT "lb", "rb" */
+
+int Port_PadPage(s32 chan) {
+    SDL_Gamepad *gp = chan >= 0 && chan < PAD_MAX_CONTROLLERS ? s_pads[chan] : NULL;
+    int left = 0, right = 0;
+
+    if (gp != NULL) {
+        left = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ||
+               SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000;
+        right = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ||
+                SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000;
+    }
+    if (chan == 0) {
+        const bool *k = SDL_GetKeyboardState(NULL);
+
+        left |= k[SDL_SCANCODE_PAGEUP] || s_autoPage < 0;
+        right |= k[SDL_SCANCODE_PAGEDOWN] || s_autoPage > 0;
+    }
+    return right - left;
+}
+
+const char *Port_PadPageName(s32 input, int right) {
+    int glyph[3];
+
+    switch (Port_PromptStyle(input, glyph)) {
+    case PORT_PROMPTS_KEYBOARD: return right ? "PgDn" : "PgUp";
+    case PORT_PROMPTS_PS: return right ? "R1" : "L1";
+    case PORT_PROMPTS_XBOX: return right ? "RB" : "LB";
+    default: return right ? "R" : "L";
+    }
+}
+
 static void ReadGamepad(SDL_Gamepad *gp, PADStatus *st) {
     u16 b = 0;
 
@@ -193,7 +225,7 @@ u32 Port_KeyboardKeys(void) {
  *           times don't shift the schedule (use this for menu navigation).
  * Either form takes an optional hold length: btn*N holds for N frames.
  * Buttons: a b x y start z l r up down left right; main stick: sup sdown
- * sleft sright; right stick: cup cdown cleft cright, rclick pressed in. A button name ending in 2-4 presses it on that port instead
+ * sleft sright; right stick: cup cdown cleft cright, rclick pressed in; lb rb the shoulder buttons. A button name ending in 2-4 presses it on that port instead
  * (a2: A on port 2); the ports named count as connected from the start. Each
  * press is logged with its frame. */
 static int s_autoStickX, s_autoStickY, s_autoSubX, s_autoSubY, s_autoClick;
@@ -231,7 +263,7 @@ static u16 AutoInput(void) {
     u16 bits = 0;
     int i;
 
-    s_autoStickX = s_autoStickY = s_autoSubX = s_autoSubY = s_autoClick = 0;
+    s_autoStickX = s_autoStickY = s_autoSubX = s_autoSubY = s_autoClick = s_autoPage = 0;
     if (!started) {
         started = 1;
         next = SDL_getenv("HWVX_AUTOINPUT");
@@ -288,6 +320,7 @@ static u16 AutoInput(void) {
         if (SDL_strcmp(held, "cleft") == 0) s_autoSubX = -100;
         if (SDL_strcmp(held, "cright") == 0) s_autoSubX = 100;
         s_autoClick = SDL_strcmp(held, "rclick") == 0;
+        s_autoPage = SDL_strcmp(held, "rb") == 0 ? 1 : SDL_strcmp(held, "lb") == 0 ? -1 : 0;
         if (s_frame + 1 >= pressEnd) {
             held[0] = 0;
             quiet = 0;   /* count quiet frames from the release */

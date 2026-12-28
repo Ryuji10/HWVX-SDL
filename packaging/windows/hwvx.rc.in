@@ -1,0 +1,31 @@
+/* What Windows shows the program as (CMakeLists.txt fills in the @names@).
+ * The icon: packaging/windows/make-ico.sh, from packaging/icon.svg. */
+#include <winver.h>
+
+1 ICON "@CMAKE_SOURCE_DIR@/packaging/windows/hwvx.ico"
+
+1 VERSIONINFO
+FILEVERSION @HWVX_VERSION_COMMAS@
+PRODUCTVERSION @HWVX_VERSION_COMMAS@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "HWVX-SDL (fan-made port)"
+            VALUE "FileDescription", "Hot Wheels: Velocity X"
+            VALUE "FileVersion", "@HWVX_VERSION@"
+            VALUE "InternalName", "hwvx"
+            VALUE "LegalCopyright", "The port: MIT License, Alaxend0l and contributors"
+            VALUE "OriginalFilename", "hwvx.exe"
+            VALUE "ProductName", "Hot Wheels: Velocity X"
+            VALUE "ProductVersion", "@HWVX_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

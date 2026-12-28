@@ -151,6 +151,9 @@ void PortMix_SFXDone(void);
  * pack it prints "@convert DONE TOTAL ARCHIVE" (Port_Convert.h's progress;
  * a first pass over the TOCs counts TOTAL). */
 u32 PortMix_BuildAll(u32 *failed);
+/* The same walk for --export-textures (Port_TexPack.h): every pack loaded, from the build or mixed
+ * as it loads, its textures written; nothing converted. */
+void PortMix_ExportAll(void);
 /* --mix-scan: the first pass alone, its list saved (Port_MixUiRefsSave); 1 on success. */
 int PortMix_ScanUi(void);
 /* One entry of the list (Port_MixUiRefsLoad). */

@@ -306,7 +306,7 @@ void SFX_Heartbeat(void) {
     do {
         SFX_ProcessSource(var_r31);
         var_r31 += 1;
-    } while (var_r31 < 0x64U);
+    } while (var_r31 < NUM_SOURCES);   /* port: 0x64 in the original; every source CreateSource hands out */
 }
 
 void MusicHearbeat(void) {

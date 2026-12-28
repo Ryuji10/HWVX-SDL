@@ -106,6 +106,7 @@
 #include "bink.h"
 #include <mbedtls/build_info.h>
 #include "../game/include/Port_Convert.h"
+#include "../game/include/Port_TexPack.h"
 #include "../game/include/Port_Mods.h"
 
 #define VIEW_W 640
@@ -122,6 +123,7 @@ static const char *const s_names[SRC_COUNT] = { "GameCube", "PC", "PlayStation 2
  * a source's goes (the converter's convSource). */
 #define MIX_RECIPE "ultimate"
 #define SRC_MIX SRC_COUNT
+#define SRC_TEXTURES (SRC_COUNT + 1)    /* convSource: the textures of what Play starts, exported */
 
 /* The pages, in tab order; the names are sources.cfg's "tab=" and
  * HWVX_LAUNCHER_TAB's. */
@@ -451,6 +453,9 @@ enum {
     ACT_MOD_UP,         /* load it one earlier */
     ACT_MOD_REMOVE,     /* delete its folder (pressed twice) */
     ACT_MOD_INSTALL,    /* pick a .xmod to install */
+    ACT_TEXPACK,        /* the next texture pack (Port_TexPack.h) */
+    ACT_TEX_EXPORT,     /* every texture to PNG files (--export-textures); again: stop */
+    ACT_TEX_FOLDER,     /* the texture packs folder, in the system's file manager */
     ACT_EDITOR,         /* start the level editor (HWVX Editor) when it is installed beside the game, else its release page */
     ACT_PROTO_MODE      /* the prototype's import mode `source` (PORT_PROTO_*) */
 };
@@ -468,7 +473,7 @@ enum {
     SET_RESSCALE,                                           /* Display */
     SET_STEREO, SET_MOVIES,                                 /* Audio */
     SET_MOUSESTEER, SET_ORBITCAM, SET_PROMPTS,              /* Controls */
-    SET_MAINMENU, SET_SUBSTEPS, SET_FALLFIX,                /* Game */
+    SET_MAINMENU, SET_SUBSTEPS, SET_FALLFIX, SET_DISCORD,   /* Game */
     SET_COUNT
 };
 
@@ -507,6 +512,8 @@ static const struct {
       "HWVX_SUBSTEPS", { "Shared (release)", "Per car" } },
     { SEC_GAME, "Fall guard", "A car that leaves the world comes back to its tile; on above 8 cars.",
       "HWVX_FALLFIX", { "Off", "On" } },
+    { SEC_GAME, "Discord status", "On your Discord profile: the mode, track and car you're playing.",
+      "HWVX_DISCORD", { "Off", "On" } },
 };
 
 /* The Renderer row's choices: Auto, then the renderers this machine can start
@@ -579,6 +586,7 @@ static int *SettingVar(int i) {
     case SET_ORBITCAM: return &g_port.orbitCam;
     case SET_SUBSTEPS: return &g_port.substepBudget;
     case SET_FALLFIX: return &g_port.fallFix;
+    case SET_DISCORD: return &g_port.discord;
     case SET_PROMPTS: return &g_port.prompts;
     case SET_DRAWDIST: return &g_port.drawDist;
     case SET_STEREO: return &g_port.pcPan;
@@ -635,6 +643,7 @@ typedef struct Launcher {
     int convSource, convDone, convTotal;
     SDL_Time convStart;         /* when it started (the mixed game's: was its build made since?) */
     char convName[64], convLine[600], convError[200];
+    int exported;               /* SRC_TEXTURES: the pictures written */
     size_t convLineLen;
     /* the mixed game: its recipe looked at (Port_MixProbe), its cache's state */
     PortMixInfo mix;
@@ -948,6 +957,7 @@ static void LayoutPage(Launcher *l, int busy) {
             l->modsScanned = 1;
             l->modRemove = -1;
             Port_ModsScan();
+            Port_TexPacksScan();
         }
         for (i = 0; i < Port_ModsCount() && i < MODS_SHOWN; i++) {
             const PortModInfo *m = Port_ModsInfo(i);
@@ -957,7 +967,17 @@ static void LayoutPage(Launcher *l, int busy) {
             x += Add(l, x, MOD_ROW_Y(i), "Up", ACT_MOD_UP, i, !busy && i > 0)->r.w + 8;
             Add(l, x, MOD_ROW_Y(i), l->modRemove == i ? "Sure?" : "Remove", ACT_MOD_REMOVE, i, !busy);
         }
-        Add(l, 24, MOD_ROW_Y(MODS_SHOWN) + 4, "Install a mod...", ACT_MOD_INSTALL, -1, !busy);
+        {
+            int exporting = l->converter != NULL && l->convSource == SRC_TEXTURES;
+            float x = 24, y = MOD_ROW_Y(MODS_SHOWN) + 4;
+            static char pack[40];       /* (a button keeps the pointer) */
+
+            SDL_snprintf(pack, sizeof(pack), "Textures: %.12s", Port_TexPacksName(Port_TexPacksChosen()));
+            x += Add(l, x, y, "Install a mod...", ACT_MOD_INSTALL, -1, !busy)->r.w + 8;
+            x += Add(l, x, y, pack, ACT_TEXPACK, -1, !busy && Port_TexPacksCount() > 1)->r.w + 8;
+            x += Add(l, x, y, exporting ? "Stop" : "Export textures", ACT_TEX_EXPORT, -1, exporting || (!busy && CanPlay(l)))->r.w + 8;
+            Add(l, x, y, "Folder", ACT_TEX_FOLDER, -1, 1);
+        }
         break;
     case TAB_SETTINGS:
         for (i = 0, k = 0; i < SET_COUNT; i++) {
@@ -1366,9 +1386,10 @@ static void DrawPage(Launcher *l) {
             int pct = l->convTotal > 0 ? l->convDone * 100 / l->convTotal : 0;
 
             SDL_snprintf(line, sizeof(line), "%s%s%s: %d%%  %d of %d packs  %s",
-                         l->convSource == SRC_MIX ? "Building the mixed game" : "Converting the ",
-                         l->convSource == SRC_MIX ? "" : s_names[l->convSource],
-                         l->convSource == SRC_MIX ? "" : " copy", pct, l->convDone, l->convTotal, l->convName);
+                         l->convSource == SRC_MIX ? "Building the mixed game" :
+                         l->convSource == SRC_TEXTURES ? "Exporting the textures" : "Converting the ",
+                         l->convSource >= SRC_MIX ? "" : s_names[l->convSource],
+                         l->convSource >= SRC_MIX ? "" : " copy", pct, l->convDone, l->convTotal, l->convName);
             Fit(fit, sizeof(fit), line, 74);
             Text(l, 24, y, 255, 210, 80, fit);
             SDL_SetRenderDrawColor(l->renderer, 38, 44, 64, 255);
@@ -1405,6 +1426,10 @@ static void DrawPage(Launcher *l) {
              "your own copy as the game loads it. Top loads first; changes apply next start.");
         if (Port_ModsCount() == 0) {
             Text(l, 24, MOD_ROW_Y(0) + 5, DIM, "No mods yet: install a .xmod package.");
+            Wrap(l, 24, MOD_ROW_Y(2), MOD_ROW_Y(2) + 60, 74, 0, GREY,
+                 "Texture packs are folders of PNG pictures drawn instead of the game's textures. "
+                 "Export writes the game's own to start from, with a README on how to make a pack; "
+                 "Folder opens where they are.");
         }
         for (i = 0; i < Port_ModsCount() && i < MODS_SHOWN; i++) {
             const PortModInfo *m = Port_ModsInfo(i);
@@ -1421,7 +1446,7 @@ static void DrawPage(Launcher *l) {
         }
         if (Port_ModsCount() > MODS_SHOWN) {
             SDL_snprintf(line, sizeof(line), "and %d more (mods.jsonc in the mods folder)", Port_ModsCount() - MODS_SHOWN);
-            Text(l, 24 + 16 * CHAR + 16 + 12, MOD_ROW_Y(MODS_SHOWN) + 9, DIM, line);
+            Text(l, VIEW_W - 24 - SDL_strlen(line) * CHAR, MOD_ROW_Y(MODS_SHOWN) - 10, DIM, line);
         }
         for (i = 0; i < Port_ModsReportCount() && i < 3; i++) {
             SDL_snprintf(line, sizeof(line), "%.76s", Port_ModsReportLine(i));
@@ -1779,8 +1804,8 @@ static void UseConverted(const Sources *s) {
  * (SRC_MIX): this program, as a process. The builder clears and fills its
  * own .part folder (mix.c). */
 static void StartConvert(Launcher *l, int src) {
-    char *dir = src == SRC_MIX ? NULL : Port_ConvertedDir(s_keys[src]), *part = NULL;
-    char *parent = src == SRC_MIX ? NULL : Port_ConvertedDir("");
+    char *dir = src >= SRC_MIX ? NULL : Port_ConvertedDir(s_keys[src]), *part = NULL;
+    char *parent = src >= SRC_MIX ? NULL : Port_ConvertedDir("");
     const char *args[6];
     SDL_Environment *env;
     SDL_PropertiesID props;
@@ -1792,6 +1817,15 @@ static void StartConvert(Launcher *l, int src) {
         args[3] = NULL;
         if (g_port.program == NULL || !MixPlayable(l)) {
             SDL_snprintf(l->status, sizeof(l->status), "Can't build the mixed game.");
+            return;
+        }
+    } else if (src == SRC_TEXTURES) {
+        args[0] = g_port.program;
+        args[1] = "--export-textures";
+        args[2] = PlayingMix(l) ? "--mix" : "--data";
+        args[3] = PlayingMix(l) ? MIX_RECIPE : l->src.path[l->src.play];
+        args[4] = NULL;
+        if (g_port.program == NULL || !CanPlay(l)) {
             return;
         }
     } else if (dir == NULL || parent == NULL || g_port.program == NULL || SDL_asprintf(&part, "%s.part", dir) < 0) {
@@ -1832,6 +1866,9 @@ static void StartConvert(Launcher *l, int src) {
         SDL_snprintf(l->status, sizeof(l->status), "Could not start the converter: %s", SDL_GetError());
     } else if (src == SRC_MIX) {
         SDL_snprintf(l->status, sizeof(l->status), "Building the mixed game...");
+    } else if (src == SRC_TEXTURES) {
+        l->exported = 0;
+        SDL_snprintf(l->status, sizeof(l->status), "Exporting the textures...");
     } else {
         SDL_snprintf(l->status, sizeof(l->status), "Converting the %s copy...", s_names[src]);
     }
@@ -1848,6 +1885,12 @@ static void ConvertLine(Launcher *l, const char *line) {
         l->convDone = done;
         l->convTotal = total;
         SDL_strlcpy(l->convName, BaseName(line + at), sizeof(l->convName));
+        if (l->convSource == SRC_TEXTURES) {
+            SDL_snprintf(l->status, sizeof(l->status), "Exporting the textures: %d%%  %s",
+                         total > 0 ? done * 100 / total : 0, l->convName);
+        }
+    } else if (SDL_sscanf(line, "@exported %d", &done) == 1) {
+        l->exported = done;
     } else if (SDL_strncmp(line, "@error ", 7) == 0) {
         SDL_strlcpy(l->convError, line + 7, sizeof(l->convError));
     }
@@ -1920,6 +1963,17 @@ static void PollConvert(Launcher *l, int cancel) {
     l->converter = NULL;
     if (l->convSource == SRC_MIX) {
         EndMixBuild(l, cancel, code);
+        return;
+    }
+    if (l->convSource == SRC_TEXTURES) {
+        Port_TexPacksScan();        /* the starter pack it made */
+        if (cancel) {
+            SDL_snprintf(l->status, sizeof(l->status), "Export stopped: the pictures so far are there.");
+        } else if (code == 0 && l->exported > 0) {
+            SDL_snprintf(l->status, sizeof(l->status), "Exported %d textures. Folder opens them: see README in My Pack.", l->exported);
+        } else {
+            SDL_snprintf(l->status, sizeof(l->status), "Not exported: %.90s", l->convError[0] ? l->convError : "it stopped early.");
+        }
         return;
     }
     dir = Port_ConvertedDir(s_keys[l->convSource]);
@@ -2331,6 +2385,41 @@ static int Activate(Launcher *l, const Button *b) {
         l->pickMod = 1;
         l->dialogOpen = 1;
         SDL_ShowOpenFileDialog(Picked, l, l->window, mods, 1, NULL, false);
+        return 0;
+    }
+    case ACT_TEXPACK:
+        Port_TexPacksScan();        /* one may have been added since */
+        Port_TexPacksChoose((Port_TexPacksChosen() + 1) % Port_TexPacksCount());
+        Port_GfxSaveConfig();
+        SDL_snprintf(l->status, sizeof(l->status), "%s%.60s.", Port_TexPacksChosen() ? "Texture pack: " : "Textures: ",
+                     Port_TexPacksName(Port_TexPacksChosen()));
+        return 0;
+    case ACT_TEX_EXPORT:
+        if (l->converter != NULL) {
+            if (l->convSource == SRC_TEXTURES) {
+                PollConvert(l, 1);
+            }
+        } else {
+            StartConvert(l, SRC_TEXTURES);
+        }
+        return 0;
+    case ACT_TEX_FOLDER: {
+        char *dir = Port_TexPacksDir(), *url = NULL;
+
+        if (dir != NULL) {
+            char *p;
+
+            SDL_CreateDirectory(dir);
+            for (p = dir; *p; p++) {
+                *p = *p == '\\' ? '/' : *p;
+            }
+            SDL_asprintf(&url, "file://%s%s", *dir == '/' ? "" : "/", dir);
+        }
+        if (url == NULL || !SDL_OpenURL(url)) {
+            SDL_snprintf(l->status, sizeof(l->status), "The folder: %.100s", dir != NULL ? dir : "none");
+        }
+        SDL_free(url);
+        SDL_free(dir);
         return 0;
     }
     case ACT_EDITOR:

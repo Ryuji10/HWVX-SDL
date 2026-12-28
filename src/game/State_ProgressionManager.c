@@ -9,6 +9,7 @@
 #include "Port_BattleAI.h"
 #include "Port_BattleControl.h"   /* the extra tiles follow the level's control actions */
 #include "World.h"
+#include "Port_TexPack.h"
 
 /* The world's tile car array on the heap, when the round's Opponents count
  * outgrew its AI spawn tiles (the load path below); one copy per load. */
@@ -602,6 +603,7 @@ s32 LoadWorldProcess(char *world, s8 loaded)
             DataPack_RefreshPtrs((void *)PTR(g_worldData.worldPack));
             DataPack_RefreshPtrs((void *)PTR(g_worldData.quadPack));
             DataPack_RefreshPtrs((void *)PTR(g_worldData.collisionPack));
+            Port_TexPackWorldLoaded();          /* port: a texture pack's pictures */
             Port_OnlineExpandSpawns(WORLD());   /* port: Joyride, online */
             if (mcp != NULL && GETP(GETP(WORLD()->gameData)->itemPack) != NULL && mcp->skipWorldPacks == 0)
             {

@@ -9,6 +9,7 @@
 #include "Port_Proto.h"
 #include "Port_Level.h"
 #include "World.h"
+#include "Port_TexPack.h"
 
 extern FileTOCCacheEntry g_fileTOCCache[11];
 extern s8 g_bSoundLoadingEnabled;
@@ -1010,6 +1011,7 @@ void DataPack_ReleaseDataPack(DataPack *pack) {
     u32 i;
 
     Port_ModsPackReleased(pack);   /* port: its textures' colour recipes go */
+    Port_TexPackReleased(pack);    /* port: and a texture pack's pictures */
 
     if (GETP(pack->soundIDs) != NULL) {
         for (i = 0; i < pack->numSounds; i++) {

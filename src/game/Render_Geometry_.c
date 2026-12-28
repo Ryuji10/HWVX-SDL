@@ -1,5 +1,6 @@
 #include "common.h"
 #include "Gfx.h"
+#include "Port_Reflect.h"
 
 
 extern GXColor white;
@@ -548,9 +549,11 @@ void EnvMap(Geometry *geometry, u32 group, void *matrix, s32 mode) {
         Render_StateAlphaBlendEnable(1);
         Render_StateBlendMode(blend);
         MatrixToMtxTranspose(mtx, GetRenderWindow()->worldView);
-        color.r = grp->color.r >> 2;
-        color.g = grp->color.g >> 2;
-        color.b = grp->color.b >> 2;
+        if (!Port_ReflectLive(m_curEnvmapState)) {   /* port: the live picture has its own levels (Port_Reflect.c) */
+            color.r = grp->color.r >> 2;
+            color.g = grp->color.g >> 2;
+            color.b = grp->color.b >> 2;
+        }
     } else {
         Render_SetTextureHandle(g_pGDL->envmapStates[m_curEnvmapState].texB);
         MatrixToMtxTranspose(mtx, GetRenderWindow()->worldView);

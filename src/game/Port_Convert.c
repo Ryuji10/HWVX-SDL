@@ -31,6 +31,7 @@
 #include "Port_Convert.h"
 #include "xdl.h"
 #include "Port_Level.h"
+#include "Port_TexPack.h"
 
 extern StreamingPack *g_StreamingDataPacks[11];
 extern u32 g_MaxStreamingDataPacks[11];
@@ -162,7 +163,8 @@ static int ReadToc(PackFile *pf) {
     pf->toc = SDL_malloc((pf->count + 1) * sizeof(TocEntry));
     SDL_memcpy(pf->toc, buf + 4, pf->count * sizeof(TocEntry));
     SDL_free(buf);
-    return pf->path != NULL && SDL_GetPathInfo(pf->path, &pf->info);
+    /* the file on disk is for the manifest: an export has none */
+    return Port_TexPackExporting() || (pf->path != NULL && SDL_GetPathInfo(pf->path, &pf->info));
 }
 
 /* ---- loading ---------------------------------------------------------------- */
@@ -301,7 +303,7 @@ static const char *ConvertFile(PackFile *pf, u32 *done, u32 total) {
         const TocEntry *e = &pf->toc[i];
 
         if (e->type == 7) {
-            quads++;
+            quads += !Port_TexPackExporting();      /* (no textures of their own) */
             continue;
         }
         if (e->type >= 11 || e->version != 0xB7) {
@@ -311,8 +313,14 @@ static const char *ConvertFile(PackFile *pf, u32 *done, u32 total) {
         fflush(stdout);
         EnsureRefs(pf, e, 0);
         if (!DataPack_LoadFile(pf->name, HND(pack), e->type, e->id) || GETP(pack->soundIDs) == NULL) {
+            if (Port_TexPackExporting()) {
+                Port_Log("export: %s, type %u, %u: did not load", pf->name, e->type, e->id);
+                ++*done;
+                continue;
+            }
             return "a pack didn't load";
         }
+        Port_TexPackExport(pack, pf->name, e->type, e->id);     /* --export-textures */
         if (e->type == 4) {
             Port_LevelSweep(pack, pf->name);   /* HWVX_LEVEL_SWEEP=1 (tests) */
         }
@@ -358,7 +366,7 @@ int Port_ConvertRun(const char *dataDir, const char *source, const char *outDir)
     char *root = NULL, *path = NULL;
     const char *err = NULL;
     SDL_IOStream *io;
-    u32 i, total = 0, done = 0, version, compiler, settings;
+    u32 i, j, total = 0, done = 0, version, compiler, settings;
     size_t n = SDL_strlen(dataDir);
 
     SDL_zero(f);
@@ -376,11 +384,18 @@ int Port_ConvertRun(const char *dataDir, const char *source, const char *outDir)
             f.files[i].count = 0;
         }
         total += f.files[i].count;
+        for (j = 0; Port_TexPackExporting() && j < f.files[i].count; j++) {
+            total -= f.files[i].toc[j].type == 7;
+        }
     }
     s_files = f.files;
     s_numFiles = f.count;
     SoundManager_Init();    /* the states' own start: packs load their sounds and songs */
-    SDL_CreateDirectory(outDir);
+    if (Port_TexPackExporting()) {
+        DataPack_EnableLoadingSounds(0);
+    } else {
+        SDL_CreateDirectory(outDir);
+    }
     for (i = 0; i < f.count && err == NULL; i++) {
         err = ConvertFile(&f.files[i], &done, total);
         if (err != NULL) {
@@ -388,6 +403,9 @@ int Port_ConvertRun(const char *dataDir, const char *source, const char *outDir)
             fflush(stdout);
             return 1;
         }
+    }
+    if (Port_TexPackExporting()) {
+        return 0;           /* the pictures are written: Port_TexPackExportEnd does the rest */
     }
     /* the manifest, last: a folder without one isn't a finished conversion */
     Xdl_Stamp(&version, &compiler, &settings);

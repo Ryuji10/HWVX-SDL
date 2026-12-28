@@ -778,6 +778,36 @@ void Render_EndScene(void) {
 #undef m_fogMode
 }
 
+/* port: the groups with alpha that Render_Geometry left for later, drawn as
+ * Render_EndScene draws them, and none left (Port_Reflect.c). */
+void Port_RenderWorldAlpha(void) {
+    extern GDL *g_pGDL;
+    extern s32 m_cullMode;
+    extern s32 g_onebitflag;
+    s32 cull = m_cullMode;
+    u32 i;
+
+    if (g_pGDL->numAlphaGroups != 0) {
+        Render_StateCullMode(0);
+        g_onebitflag = 1;
+        for (i = 0; i < g_pGDL->numAlphaGroups; i++) {
+            Render_DrawAlphaGroup(i);
+        }
+        g_onebitflag = 0;
+        Render_StateZWriteEnable(0);
+        Render_StateAlphaBlendEnable(1);
+        Gfx_SortAlpha();
+        if (g_pGDL->numAlphaEntries != 0) {
+            DrawAlphaTable();
+        }
+        Render_StateAlphaBlendEnable(0);
+        Render_StateZWriteEnable(1);
+        Render_StateCullMode(cull);
+    }
+    g_pGDL->numAlphaGroups = 0;
+    g_pGDL->numAlphaEntries = 0;
+}
+
 void Render_FlipBuffers(void) {
     PrintDVDMessage();
     GXSetColorUpdate(1);

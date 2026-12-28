@@ -3,6 +3,7 @@
 #include "Interface.h"
 #include "CarA.h"
 #include "WildCard.h"
+#include "Port_CarGrid.h"
 
 extern VehicleInterfaceData g_vehicleInterfaceData[4];
 
@@ -244,6 +245,9 @@ void GSI_VehicleItemSelection(void *arg) {
             break;
         }
         data->selection = msg->selection;
+        if (Port_SelectScrolling(msg->iface)) {   /* port: cars passed on the way aren't loaded */
+            break;
+        }
         if (id != data->packID || (GETP(data->cars[0]) == NULL && lockedID == -1)) {
             for (i = 0; i < 2; i++) {
                 if (GETP(data->cars[i]) != NULL) {

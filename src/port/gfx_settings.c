@@ -38,6 +38,11 @@
  *   level sharper. The port didn't apply it before, which is what off keeps.
  * - Show FPS (the Advanced screen, graphics.cfg "fpshud=on|off", default off;
  *   HWVX_FPSHUD=1 or 0 overrides): the frame rate strip (hud.c).
+ * - Reflections (the Advanced screen, graphics.cfg "reflections=off|low|high",
+ *   default off; HWVX_REFLECTIONS overrides): the surroundings drawn live on the
+ *   player's car, in place of the track's fixed shine picture (game/Port_Reflect.c).
+ *   Low draws two of the six directions around the car again each frame, high all
+ *   of them.
  * - PC textures (graphics.cfg only, no menu row yet): the colours the PC
  *   release's textures are drawn with, the GameCube's (default) or the PC's
  *   own, brighter ones (Port_PCTexturesLookGC).
@@ -64,6 +69,10 @@
  *   launcher's Settings page; HWVX_ORBITCAM=1 or 0 overrides): on, it looks
  *   around the car; off, it changes the camera, as on the GameCube. Pressing it
  *   in changes the camera either way (game/Port_OrbitCam.c, game/Player.c).
+ * - Discord status (graphics.cfg "discord=on|off", default off, a row on the launcher's
+ *   Settings page; HWVX_DISCORD=1 or 0 overrides): the mode, track and car being
+ *   played, shown under the game's name on the player's Discord profile (discord.c,
+ *   game/Port_Presence.c).
  * - Substep budget (graphics.cfg "substeps=on|off", default off, a row on the launcher's Settings
  *   page; HWVX_SUBSTEPS=1 or 0 overrides, and a round with more than PORT_PHYSICS_GUARD_CARS cars
  *   implies it whatever the row says): the release moves the world in substeps, one contact per
@@ -107,6 +116,8 @@
  * two bars and the Advanced screen's rows take effect at once, to judge them by,
  * and are saved as their screen closes. */
 #include "port_internal.h"
+#include "../game/include/Port_TexPack.h"
+#include "../game/include/Port_Reflect.h"
 #include "Port_Mix.h"
 
 /* The renderers (--renderer NAME, graphics.cfg "renderer="), indexed by
@@ -303,6 +314,32 @@ int Port_GfxTexSharp(void) {
     return env >= 0 ? env : g_port.texSharp;
 }
 
+static const char *const s_reflectNames[PORT_REFLECT_COUNT] = { "off", "low", "high" };
+
+static int ReflectByName(const char *name) {
+    int i;
+
+    for (i = 0; name != NULL && i < PORT_REFLECT_COUNT; i++) {
+        if (SDL_strcmp(name, s_reflectNames[i]) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int Port_ReflectSaved(void) {
+    return g_port.reflections >= 0 && g_port.reflections < PORT_REFLECT_COUNT ? g_port.reflections : PORT_REFLECT_OFF;
+}
+
+int Port_ReflectSetting(void) {
+    static int env = -2;
+
+    if (env == -2) {
+        env = ReflectByName(SDL_getenv("HWVX_REFLECTIONS"));
+    }
+    return env >= 0 ? env : g_port.reflections;
+}
+
 /* Half a bar is one doubling of the power: 2 at the dark end, 1/2 at the bright. */
 f32 Port_GfxGammaPower(void) {
     return g_port.gamma == BAR_MIDDLE ? 1.0f : SDL_powf(2.0f, (f32)(BAR_MIDDLE - g_port.gamma) / BAR_MIDDLE);
@@ -321,10 +358,21 @@ static int EnvIs(int *cache, const char *name, const char *on) {
     return *cache;
 }
 
+const char *Port_TexPackSetting(void) {
+    return g_port.texPack;
+}
+
+void Port_TexPackSet(const char *name) {
+    SDL_strlcpy(g_port.texPack, name, sizeof(g_port.texPack));
+}
+
 int Port_PCTexturesLookGC(void) {
     static int env = -2;
     int pc = EnvIs(&env, "HWVX_PC_TEXTURES", "pc");
 
+    if (g_port.exportTextures) {
+        return 1;   /* the PNG files are in the GameCube look, whatever is played (game/Port_TexPack.c) */
+    }
     if (Port_MixActive()) {
         /* a mixed build is made for one look: its PC and PS2 texels must
          * agree with its GameCube ones (mix.c, the recipe's "look") */
@@ -529,6 +577,11 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
             g_port.texSharp = 1;
         } else if (SDL_strcmp(line, "texsharp=off") == 0) {
             g_port.texSharp = 0;
+        } else if (SDL_strncmp(line, "reflections=", 12) == 0) {
+            bar = ReflectByName(line + 12);
+            g_port.reflections = bar >= 0 ? bar : PORT_REFLECT_OFF;
+        } else if (SDL_strncmp(line, "texturepack=", 12) == 0) {
+            SDL_strlcpy(g_port.texPack, line + 12, sizeof(g_port.texPack));
         } else if (SDL_strcmp(line, "fpshud=on") == 0) {
             g_port.fpsHud = 1;
         } else if (SDL_strcmp(line, "fpshud=off") == 0) {
@@ -553,6 +606,10 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
             g_port.mouseSteer = 1;
         } else if (SDL_strcmp(line, "mousesteer=off") == 0) {
             g_port.mouseSteer = 0;
+        } else if (SDL_strcmp(line, "discord=on") == 0) {
+            g_port.discord = 1;
+        } else if (SDL_strcmp(line, "discord=off") == 0) {
+            g_port.discord = 0;
         } else if (SDL_strcmp(line, "orbitcam=on") == 0) {
             g_port.orbitCam = 1;
         } else if (SDL_strcmp(line, "orbitcam=off") == 0) {
@@ -600,7 +657,7 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
 }
 
 static void SaveConfig(int w, int h, int full) {
-    char *path = ConfigPath(), buf[640];
+    char *path = ConfigPath(), buf[768];
     int n;
 
     if (path == NULL) {
@@ -613,7 +670,7 @@ static void SaveConfig(int w, int h, int full) {
                      "aniso=%d\ntexsharp=%s\nfpshud=%s\npctextures=%s\n"
                      "mainmenu=%s\nsplitlod=%s\nmovies=%s\nmousesteer=%s\norbitcam=%s\nsubsteps=%s\nfallfix=%s\n"
                      "drawdist=%s\nstereo=%s\nrenderer=%s\n"
-                     "resscale=%s\nresfilter=%s\nprompts=%s\n",
+                     "resscale=%s\nresfilter=%s\nprompts=%s\ntexturepack=%s\nreflections=%s\ndiscord=%s\n",
                      full, g_port.vsync, g_port.maxFps, g_port.gamma, g_port.fov,
                      g_port.aniso, g_port.texSharp ? "on" : "off", g_port.fpsHud ? "on" : "off",
                      g_port.pcTexturesPC ? "pc" : "gc", g_port.originalMainMenu ? "original" : "port",
@@ -628,7 +685,8 @@ static void SaveConfig(int w, int h, int full) {
                      g_portResScaleNames[g_port.resScale >= 0 && g_port.resScale < PORT_RESSCALE_COUNT
                                              ? g_port.resScale : PORT_RESSCALE_DEFAULT],
                      g_port.resNearest ? "nearest" : "linear",
-                     Port_PromptsName(g_port.prompts));
+                     Port_PromptsName(g_port.prompts), g_port.texPack,
+                     s_reflectNames[Port_ReflectSaved()], g_port.discord ? "on" : "off");
     if (!SDL_SaveFile(path, buf, (size_t)n)) {
         Port_Log("graphics.cfg: %s", SDL_GetError());
     }
@@ -741,6 +799,8 @@ u32 Port_GfxGet(s32 id) {
     case PORT_CODEVAR_ANISO: return AnisoIndex(g_port.aniso);
     case PORT_CODEVAR_TEXSHARP: return g_port.texSharp != 0;
     case PORT_CODEVAR_FPSHUD: return g_port.fpsHud != 0;
+    case PORT_CODEVAR_TEXPACK: return (u32)Port_TexPacksChosen();
+    case PORT_CODEVAR_REFLECT: return (u32)g_port.reflections;
     }
     return 0;
 }
@@ -780,6 +840,12 @@ void Port_GfxSet(s32 id, u32 value) {
     case PORT_CODEVAR_FPSHUD:
         g_port.fpsHud = value != 0;
         break;
+    case PORT_CODEVAR_TEXPACK:
+        Port_TexPacksChoose((int)value);
+        break;
+    case PORT_CODEVAR_REFLECT:
+        g_port.reflections = value < PORT_REFLECT_COUNT ? (int)value : PORT_REFLECT_OFF;
+        break;
     }
 }
 
@@ -792,6 +858,8 @@ u32 Port_GfxOptionCount(s32 id) {
     case PORT_CODEVAR_FPSHUD: return 2;
     case PORT_CODEVAR_MAXFPS: return NUM_FPS;
     case PORT_CODEVAR_ANISO: return NUM_ANISO;
+    case PORT_CODEVAR_TEXPACK: return (u32)Port_TexPacksCount();
+    case PORT_CODEVAR_REFLECT: return PORT_REFLECT_COUNT;
     }
     return 0;
 }
@@ -801,6 +869,7 @@ const char *Port_GfxOptionName(s32 id, u32 i) {
     static const char *const offOn[2] = { "Off", "On" };
     static const char *const sharpNames[2] = { "Normal", "Sharp" };
     static const char *const anisoNames[] = { "Off", "4x", "8x", "16x" };
+    static const char *const reflectNames[PORT_REFLECT_COUNT] = { "Off", "Low", "High" };
 
     switch (id) {
     case PORT_CODEVAR_DISPLAY: return i < PORT_DISPLAY_COUNT ? displayNames[i] : "";
@@ -809,6 +878,16 @@ const char *Port_GfxOptionName(s32 id, u32 i) {
     case PORT_CODEVAR_TEXSHARP: return i < 2 ? sharpNames[i] : "";
     case PORT_CODEVAR_ANISO: return i < (u32)NUM_ANISO ? anisoNames[i] : "";
     case PORT_CODEVAR_MAXFPS: return i < NUM_FPS ? FpsNames()[i] : "";
+    case PORT_CODEVAR_REFLECT: return i < PORT_REFLECT_COUNT ? reflectNames[i] : "";
+    case PORT_CODEVAR_TEXPACK: {
+        static char names[PORT_MAX_CHOICES][10];    /* what fits beside the row's name */
+
+        if (i >= PORT_MAX_CHOICES) {
+            return "";
+        }
+        SDL_strlcpy(names[i], Port_TexPacksName((int)i), sizeof(names[i]));
+        return names[i];
+    }
     }
     return "";
 }

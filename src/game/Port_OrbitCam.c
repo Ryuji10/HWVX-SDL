@@ -11,11 +11,14 @@
  *   (GetTrimmedCameraPos2), which then pulls it in as it does behind the car.
  * - The views from the car (bumper, bonnet, driver) turn the direction only.
  *
- * The stick is a speed: it turns the camera while it is pushed, and the camera
- * stays there when it is let go. Driving on, it swings back behind the car
- * after a moment; standing still, it stays. Changing the view starts it
- * from behind the car again. Drawing only: no part of the simulation, and
- * nothing sent online. */
+ * The look is held: the stick to the left or right swings the camera quickly
+ * round that side to nearly the front of the car (LOOK_SIDE, 5/6 of the way),
+ * and letting go swings it back behind as quickly. From one side straight to
+ * the other it takes the short way, across the front. A view from the car
+ * looks out to that side instead (LOOK_SIDE_IN_CAR). Up and down tilt the view
+ * a little, held the same way, when the stick isn't to a side. Changing the
+ * view starts it from behind the car again. Drawing only: no part of the
+ * simulation, and nothing sent online. */
 #include <SDL3/SDL.h>
 #include "common.h"
 #include "CarA.h"
@@ -23,14 +26,14 @@
 #include "Port_Online.h"
 #include "Port_OrbitCam.h"
 
-#define YAW_SPEED 3.4f          /* radians a second with the stick all the way */
-#define PITCH_SPEED 1.7f
+#define LOOK_SIDE (150.0f * SDL_PI_F / 180.0f)      /* the chase views: 180 would be the front */
+#define LOOK_SIDE_IN_CAR (90.0f * SDL_PI_F / 180.0f)
+#define LOOK_TILT 0.6f          /* radians with the stick all the way up or down */
+#define SWING 14.0f             /* how quick: there, or back, in about a third of a second
+                                 * (a critically damped spring's rate, 1/s) */
 #define STICK_FULL 99.0f        /* Input_NGC.c's right stick at the gate */
-#define TURN_EASE 14.0f         /* how fast the turning starts and stops, 1/s */
-#define RETURN_AFTER 1.2f       /* seconds of no stick before it swings back */
-#define RETURN_EASE 3.0f
-#define RETURN_MOVING 80.0f     /* the square of the car's speed past which it does:
-                                 * Camera_UpdatePosition_Default's "is it moving" */
+#define STICK_SIDE_ON 40        /* to a side from here (a full diagonal is 52); let go below STICK_SIDE_OFF */
+#define STICK_SIDE_OFF 25
 #define LOOK_DOWN_MAX 1.25f     /* the view's angle below and above the horizon */
 #define LOOK_UP_MAX 0.45f
 #define REST 0.002f             /* closer than this to straight behind is there */
@@ -38,7 +41,7 @@
 typedef struct OrbitCam {
     f32 yaw, pitch;             /* added to the game's view; yaw > 0 looks right, pitch > 0 down */
     f32 yawVel, pitchVel;
-    f32 idle;                   /* seconds since the stick was last pushed */
+    s8 side;                    /* the side the stick is held to: -1 left, 1 right, 0 */
     u8 cameraIndex;             /* Player.cameraIndex these are for */
 } OrbitCam;
 static OrbitCam s_orbit[4];     /* per CameraManager camera */
@@ -83,17 +86,30 @@ static int Unit(Vector4 *v) {
     return 1;
 }
 
-/* This frame's angles for camera `cam`: the stick read, or on the way back.
- * NULL: the game's own view as it is. */
-static OrbitCam *Update(Camera *cam) {
+/* An angle in -pi .. pi. */
+static f32 Wrap(f32 a) {
+    return a > SDL_PI_F ? a - 2.0f * SDL_PI_F : a < -SDL_PI_F ? a + 2.0f * SDL_PI_F : a;
+}
+
+/* `off`, how far from where it should be, and its speed, dt later: a critically
+ * damped spring worked out exactly, the same swing at any frame rate. */
+static void Swing(f32 *off, f32 *vel, f32 dt) {
+    f32 e = SDL_expf(-SWING * dt), k = (*vel + SWING * *off) * dt;
+
+    *vel = (*vel - SWING * k) * e;
+    *off = (*off + k) * e;
+}
+
+/* This frame's angles for camera `cam`, `lookSide` the look to a side: the
+ * stick held, or on the way back. NULL: the game's own view as it is. */
+static OrbitCam *Update(Camera *cam, f32 lookSide) {
     extern f32 g_fDeltaTimeSec;
     extern u32 g_playbackStatus;
     s32 index = (s32)(cam - CAMERA_MANAGER->cameras);
     Player *player = GETP(cam->player);
-    CarA *car = GETP(player->vehicle);
     OrbitCam *o;
     s16 x = 0, y = 0;
-    f32 dt = SDL_min(g_fDeltaTimeSec, 0.1f), wantYaw, wantPitch, ease;
+    f32 dt = SDL_min(g_fDeltaTimeSec, 0.1f), wantYaw, wantPitch, off;
 
     if (index < 0 || index >= 4) {
         return NULL;
@@ -109,30 +125,21 @@ static OrbitCam *Update(Camera *cam) {
     if (!Port_InterfaceTakingInput() && !Port_OnlineMenuOpen()) {
         Input_GetAnalog(player->device, NULL, NULL, &x, &y);
     }
-    wantYaw = StickCurve(x) * YAW_SPEED;
-    wantPitch = -StickCurve(y) * PITCH_SPEED;   /* up looks up */
-    ease = 1.0f - SDL_expf(-TURN_EASE * dt);
-    o->yawVel += (wantYaw - o->yawVel) * ease;
-    o->pitchVel += (wantPitch - o->pitchVel) * ease;
-    if (x != 0 || y != 0) {
-        o->idle = 0.0f;
-    } else {
-        o->idle += dt;
+    if (x >= STICK_SIDE_ON || x <= -STICK_SIDE_ON) {
+        o->side = x > 0 ? 1 : -1;
+    } else if (x < STICK_SIDE_OFF && x > -STICK_SIDE_OFF) {
+        o->side = 0;
     }
-    o->yaw += o->yawVel * dt;
-    o->pitch += o->pitchVel * dt;
-    if (o->yaw > SDL_PI_F) {
-        o->yaw -= 2.0f * SDL_PI_F;
-    } else if (o->yaw < -SDL_PI_F) {
-        o->yaw += 2.0f * SDL_PI_F;
-    }
-    if (o->idle > RETURN_AFTER && PSVECSquareMag(&car->base.vel) > RETURN_MOVING) {
-        ease = SDL_expf(-RETURN_EASE * dt);
-        o->yaw *= ease;
-        o->pitch *= ease;
-    }
-    if (o->idle > 0.0f && SDL_fabsf(o->yaw) < REST && SDL_fabsf(o->pitch) < REST && SDL_fabsf(o->yawVel) < REST &&
-        SDL_fabsf(o->pitchVel) < REST) {
+    wantYaw = (f32)o->side * lookSide;
+    wantPitch = o->side != 0 ? 0.0f : -StickCurve(y) * LOOK_TILT;   /* up looks up */
+    off = Wrap(o->yaw - wantYaw);   /* the short way round */
+    Swing(&off, &o->yawVel, dt);
+    o->yaw = Wrap(wantYaw + off);
+    off = o->pitch - wantPitch;
+    Swing(&off, &o->pitchVel, dt);
+    o->pitch = wantPitch + off;
+    if (wantYaw == 0.0f && wantPitch == 0.0f && SDL_fabsf(o->yaw) < REST && SDL_fabsf(o->pitch) < REST &&
+        SDL_fabsf(o->yawVel) < REST && SDL_fabsf(o->pitchVel) < REST) {
         o->yaw = o->pitch = o->yawVel = o->pitchVel = 0.0f;
         return NULL;
     }
@@ -154,7 +161,7 @@ static void LimitPitch(OrbitCam *o, const Vector4 *dir, const Vector4 *up) {
 }
 
 void Port_OrbitChase(Camera *cam, const Vector4 *target) {
-    OrbitCam *o = Update(cam);
+    OrbitCam *o = Update(cam, LOOK_SIDE);
     Vector4 up, right, off;
 
     if (o == NULL) {
@@ -180,7 +187,7 @@ void Port_OrbitChase(Camera *cam, const Vector4 *target) {
 }
 
 void Port_OrbitLook(Camera *cam) {
-    OrbitCam *o = Update(cam);
+    OrbitCam *o = Update(cam, LOOK_SIDE_IN_CAR);
     Vector4 up, right;
 
     if (o == NULL) {
