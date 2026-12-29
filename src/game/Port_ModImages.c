@@ -108,34 +108,101 @@ static void Resample(const u8 *src, int sw, int sh, u8 *dst, int w, int h) {
     }
 }
 
+/* The PNG at path, decoded: sw x sh, top row first (stbi_image_free it). */
+static u8 *Decode(const char *path, int *sw, int *sh) {
+    size_t size = 0;
+    void *data = SDL_LoadFile(path, &size);
+    u8 *px = NULL;
+    int comp = 0;
+
+    if (data == NULL) {
+        Port_Log("content: picture %s: %s", path, SDL_GetError());
+    } else if (size > MAX_BYTES) {
+        Port_Log("content: picture %s: %u bytes; at most %u", path, (unsigned)size, MAX_BYTES);
+    } else if (!stbi_info_from_memory(data, (int)size, sw, sh, &comp) || *sw <= 0 || *sh <= 0 || *sw > MAX_SIDE || *sh > MAX_SIDE) {
+        Port_Log("content: picture %s: not a PNG of at most %d x %d", path, MAX_SIDE, MAX_SIDE);
+    } else if ((px = stbi_load_from_memory(data, (int)size, sw, sh, &comp, 4)) == NULL) {
+        Port_Log("content: picture %s: not a PNG the decoder reads", path);
+    }
+    SDL_free(data);
+    return px;
+}
+
+u8 *Port_PictureToGX(const u8 *rgba, int w, int h) {
+    u8 *out = SDL_malloc((size_t)w * h * 4);
+
+    if (out != NULL) {
+        ToGX(rgba, w, h, out);
+    }
+    return out;
+}
+
+/* px as w x h. */
+static u8 *Scaled(const u8 *px, int sw, int sh, int w, int h) {
+    u8 *rgba = SDL_malloc((size_t)w * h * 4), *out = NULL;
+
+    if (rgba != NULL) {
+        Resample(px, sw, sh, rgba, w, h);
+        out = Port_PictureToGX(rgba, w, h);
+    }
+    SDL_free(rgba);
+    return out;
+}
+
+u8 *Port_PictureLoad(const char *path, int max, int *w, int *h) {
+    int sw = 0, sh = 0;
+    u8 *px = Decode(path, &sw, &sh), *out = NULL;
+
+    if (px != NULL) {
+        f32 k = SDL_min(1.0f, (f32)max / (f32)SDL_max(sw, sh));
+
+        *w = SDL_max((int)((f32)sw * k + 0.5f) & ~3, 4);
+        *h = SDL_max((int)((f32)sh * k + 0.5f) & ~3, 4);
+        out = Scaled(px, sw, sh, *w, *h);
+    }
+    stbi_image_free(px);
+    return out;
+}
+
+/* (Not Decode's: a texture pack's pictures, which may be larger than a mod's. SDL reads them, as
+ * gx_texrep.c does.) */
+u8 *Port_PictureRead(const char *path, int max, int *w, int *h) {
+    u8 *out = NULL;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_Surface *file = path != NULL ? SDL_LoadPNG(path) : NULL, *surf = file != NULL ? SDL_ConvertSurface(file, SDL_PIXELFORMAT_RGBA32) : NULL;
+    int y;
+
+    if (surf == NULL || surf->w > max || surf->h > max) {
+        Port_Log("picture %s: %s", path != NULL ? path : "?", surf == NULL ? SDL_GetError() : "too big");
+    } else if ((out = SDL_malloc((size_t)surf->w * surf->h * 4)) != NULL) {
+        *w = surf->w;
+        *h = surf->h;
+        for (y = 0; y < *h; y++) {
+            SDL_memcpy(out + (size_t)y * *w * 4, (const u8 *)surf->pixels + (size_t)y * surf->pitch, (size_t)*w * 4);
+        }
+    }
+    SDL_DestroySurface(surf);
+    SDL_DestroySurface(file);
+#else
+    Port_Log("picture %s: this build's SDL reads no PNG", path != NULL ? path : "?");
+#endif
+    return out;
+}
+
 static u8 *Load(const char *link, int w, int h) {
     char *path = Port_ModsFilePath(link);
-    size_t size = 0;
-    void *data = NULL;
-    u8 *px = NULL, *rgba = NULL, *out = NULL;
-    int sw = 0, sh = 0, comp = 0;
+    u8 *px, *out = NULL;
+    int sw = 0, sh = 0;
 
     if (path == NULL) {
         Port_Log("content: picture %s: no such file in an enabled mod", link);
         return NULL;
     }
-    data = SDL_LoadFile(path, &size);
-    if (data == NULL) {
-        Port_Log("content: picture %s: %s", path, SDL_GetError());
-    } else if (size > MAX_BYTES) {
-        Port_Log("content: picture %s: %u bytes; at most %u", path, (unsigned)size, MAX_BYTES);
-    } else if (!stbi_info_from_memory(data, (int)size, &sw, &sh, &comp) || sw <= 0 || sh <= 0 || sw > MAX_SIDE || sh > MAX_SIDE) {
-        Port_Log("content: picture %s: not a PNG of at most %d x %d", path, MAX_SIDE, MAX_SIDE);
-    } else if ((px = stbi_load_from_memory(data, (int)size, &sw, &sh, &comp, 4)) == NULL) {
-        Port_Log("content: picture %s: not a PNG the decoder reads", path);
-    } else if ((rgba = SDL_malloc((size_t)w * h * 4)) != NULL && (out = SDL_malloc((size_t)w * h * 4)) != NULL) {
-        Resample(px, sw, sh, rgba, w, h);
-        ToGX(rgba, w, h, out);
+    px = Decode(path, &sw, &sh);
+    if (px != NULL && (out = Scaled(px, sw, sh, w, h)) != NULL) {
         Port_Log("content: picture %s: %d x %d, drawn as %d x %d", path, sw, sh, w, h);
     }
     stbi_image_free(px);
-    SDL_free(rgba);
-    SDL_free(data);
     SDL_free(path);
     return out;
 }

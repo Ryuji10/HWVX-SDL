@@ -1337,7 +1337,7 @@ static void Mul(f32 a[16], const f32 b[16]) {   /* a = b @ a */
     SDL_memcpy(a, r, sizeof(r));
 }
 
-static int RecipeMatrix(const Mod *m, const char *where, const JsonNode *ops, f32 out[12]) {
+int Port_ModsRecipe(const char *name, const char *where, const JsonNode *ops, f32 out[12]) {
     f32 a[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
     const JsonNode *op;
 
@@ -1385,7 +1385,7 @@ static int RecipeMatrix(const Mod *m, const char *where, const JsonNode *ops, f3
                 }
             }
         } else {
-            Report("%s: %s: no recipe op %s", m->info.name, where, k);
+            Report("%s: %s: no recipe op %s", name, where, k);
             continue;
         }
         Mul(a, n);
@@ -1415,7 +1415,7 @@ static void ApplyRecipe(const Mod *m, DataPack *pack, const char *id, const char
         Report("%s: %s: no such texture in this release's pack", m->info.name, id);
         return;
     }
-    RecipeMatrix(m, id, ops, mat);
+    Port_ModsRecipe(m->info.name, id, ops, mat);
     GX_TexModSet(image, mat, pack);
 }
 

@@ -29,6 +29,8 @@ void GX_TexRepSet(void *image, int file, void *owner);
 void GX_TexRepClear(void *owner);
 /* The file number + 1 for an address, or 0. */
 int GX_TexRepFind(u32 image);
+/* A file's path. */
+const char *GX_TexRepPath(int file);
 /* What a file's textures are cached by. */
 u32 GX_TexRepKey(int file);
 /* The file, if it has been read; else it is asked for, with the alpha of the

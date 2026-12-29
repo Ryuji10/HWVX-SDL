@@ -94,6 +94,11 @@ int Port_ModsPackSounds(void);
 void Port_ModsSFX(int fmt, const void *desc, unsigned count);
 /* DataPack_ReleaseDataPack: its textures' recipes go. */
 void Port_ModsPackReleased(void *dataPack);
+
+/* A colour recipe (Mod.schema.json) as the matrix GX_TexModSet takes; name and where are for the
+ * report of an op there isn't. */
+struct JsonNode;
+int Port_ModsRecipe(const char *name, const char *where, const struct JsonNode *ops, float out[12]);
 /* A registered track's level file (its mod's "tracks" entry's "level", a
  * path in the mod's folder; Port_Level.h), or NULL; the caller frees it. */
 char *Port_ModsTrackLevel(const char *trackId);

@@ -4,6 +4,10 @@ build-*/
 orig/
 pc-orig/
 tools/__pycache__
+tools/engines/__pycache__
+tools/engines/engine-sim/
+tools/engines/work/
+tools/engines/render/build/
 .cache/
 dist/
 android/.gradle/

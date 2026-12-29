@@ -2078,6 +2078,9 @@ static void BuildArchive(const char *name, void *user) {
 
     count = ReadToc(name, &mp, &toc, &be);
     if (count == 0) {
+        if (Port_TexPackExporting()) {
+            Port_TexPackExportFailed(name, 0, 0);
+        }
         Port_Log("mix: %s: no pack archive, skipped", name);
         return;
     }
@@ -2106,6 +2109,9 @@ static void BuildArchive(const char *name, void *user) {
             Port_TexPackExport(pack, name, type, id);      /* --export-textures with --mix */
         } else {
             b->failed++;
+            if (Port_TexPackExporting()) {
+                Port_TexPackExportFailed(name, type, id);
+            }
             Port_Log("mix: %s %s_%u did not load", name, s_typeNames[type], (unsigned)id);
         }
         /* nothing of it was created (textures, shaders, triggers), so there

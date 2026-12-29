@@ -11,6 +11,7 @@
  * only wakes the AX thread and never touches game state. Without an output device the thread paces itself on the clock, so
  * the game's sound timing still runs. */
 #include "port_internal.h"
+#include "enginesnd.h"
 
 #define AX_RATE 48000
 /* AX processes 160 samples per frame: 5 ms at 32 kHz, 3.33 ms at the 48 kHz
@@ -30,6 +31,12 @@ static u8 *s_aram;
 static AXVPB s_vpbs[AX_MAX_VOICES] __attribute__((aligned(32)));
 static void (*s_voiceCallbacks[AX_MAX_VOICES])(void *);
 static int s_voiceInUse[AX_MAX_VOICES];
+/* A car's engine voice plays one of the port's engines in place of its sample (Port_AXVoiceEngine):
+ * its id + 1, and the ratio its sample would play at at its own pitch. */
+static struct {
+    int engine;
+    u32 ratio;
+} s_voiceEngine[AX_MAX_VOICES];
 static AXCallback s_frameCallback;
 static AXAuxCallback s_auxA, s_auxB;
 static void *s_auxACtx, *s_auxBCtx;
@@ -129,6 +136,7 @@ AXVPB *AXAcquireVoice(u32 priority, void (*callback)(void *), u32 userContext) {
     s_vpbs[victim].userContext = userContext;
     s_vpbs[victim].index = (u32)victim;
     s_voiceCallbacks[victim] = callback;
+    s_voiceEngine[victim].engine = 0;
     s_voiceInUse[victim] = 1;
     return &s_vpbs[victim];
 }
@@ -141,11 +149,19 @@ static int VoiceIndex(AXVPB *p) {
     return (int)i;
 }
 
+void Port_AXVoiceEngine(void *p, int engine, u32 rate) {
+    int i = VoiceIndex(p);
+
+    s_voiceEngine[i].ratio = (u32)((float)rate * (65536.0f / AX_RATE));
+    s_voiceEngine[i].engine = engine + 1;
+}
+
 void AXFreeVoice(AXVPB *p) {
     int i = VoiceIndex(p);
     p->state = 0;
     p->priority = 0;
     s_voiceCallbacks[i] = NULL;
+    s_voiceEngine[i].engine = 0;
     s_voiceInUse[i] = 0;
 }
 
@@ -344,16 +360,22 @@ static void MixVoice(AXVPB *vpb, float *out, float *auxA, float *auxB) {
     s32 dal = vpb->mixerCtrl & 0x40 ? vpb->vDeltaAuxAL : 0, dar = vpb->mixerCtrl & 0x40 ? vpb->vDeltaAuxAR : 0;
     s32 dbl = vpb->mixerCtrl & 0x800 ? vpb->vDeltaAuxBL : 0, dbr = vpb->mixerCtrl & 0x800 ? vpb->vDeltaAuxBR : 0;
     int sendA = al | ar | dal | dar, sendB = bl | br | dbl | dbr;
-    int i;
+    int i, engine = s_voiceEngine[vpb->index].engine;
+    float motor[AX_FRAME_SAMPLES];
 
     if (format == AX_FORMAT_ADPCM) {
         PORT_TODO("ADPCM voices");
         vpb->state = 0;
         return;
     }
+    if (engine) {       /* what the game changed of its pitch is the motion between it and the listener */
+        float by = s_voiceEngine[vpb->index].ratio ? (float)ratio / (float)s_voiceEngine[vpb->index].ratio : 1.0f;
+
+        Port_EngineMix(engine - 1, SDL_clamp(by, 0.5f, 2.0f), motor, AX_FRAME_SAMPLES);
+    }
     for (i = 0; i < AX_FRAME_SAMPLES; i++) {
-        float s0 = FetchSample(format, cur);
-        float s1 = FetchSample(format, cur + 1 <= end ? cur + 1 : (loopFlag ? loop : cur));
+        float s0 = engine ? motor[i] : FetchSample(format, cur);
+        float s1 = engine ? s0 : FetchSample(format, cur + 1 <= end ? cur + 1 : (loopFlag ? loop : cur));
         float s = s0 + (s1 - s0) * (frac * (1.0f / 65536.0f));
         float env = ve * (1.0f / 32768.0f);
 

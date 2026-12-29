@@ -29,6 +29,7 @@
 #include "ThingManager.h"
 #include "Destructible.h"
 #include "Port_Reflect.h"
+#include "Port_Skins.h"
 
 /* Render_.c */
 void Port_RenderWorldAlpha(void);
@@ -233,7 +234,9 @@ static void DrawThings(const Vector4 *eye) {
             continue;
         }
         if (thing->type == THING_TYPE_CAR) {
+            Port_SkinCarBegin((CarA *)thing);
             DrawCar((CarA *)thing);
+            Port_SkinCarEnd();
         } else {
             ThingRecord *record = GETP(((Destructible *)thing)->record);
 

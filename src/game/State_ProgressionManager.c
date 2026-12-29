@@ -5,6 +5,7 @@
 #include "Port_Online.h"
 #include "Port_BattleItems.h"
 #include "Port_Level.h"
+#include "Port_Collect.h"
 #include "Port_World.h"
 #include "Port_BattleAI.h"
 #include "Port_BattleControl.h"   /* the extra tiles follow the level's control actions */
@@ -609,6 +610,7 @@ s32 LoadWorldProcess(char *world, s8 loaded)
             {
                 packID = FileStreaming_LoadDataPack(GETP(GETP(WORLD()->gameData)->itemPack), 8, 3, 0);
             }
+            Port_CollectWorld(GETP(GETP(WORLD()->gameData)->itemPack));     /* port: this level's hidden pickups */
         }
         if (!IsLoadingThreadRunning())
         {

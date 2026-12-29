@@ -1,4 +1,6 @@
 #include "CarA.h"
+#include "Port_Collect.h"
+#include "Port_CarEngine.h"
 #include "AI.h"
 #include "common.h"
 #include "Port_Online.h"
@@ -6,6 +8,7 @@
 #include "WildCard.h"
 #include "Port_Proto.h"
 #include "Port_Reflect.h"
+#include "Port_Skins.h"
 
 
 typedef struct AnimKeyFrame {
@@ -446,6 +449,7 @@ s32 CarA_Init(void *thing, void *arg1) {
         }
         SoundSource_Play(car->soundIds[1]);
     }
+    Port_CarEngineInit(car);            /* port: its own engine sound (Port_CarEngine.c) */
     /* rolling, silent until the wheels touch a surface */
     snd = GETP(GETP(car->vehicleIface)->rollSound);
     car->soundIds[2] = -1;
@@ -535,6 +539,7 @@ void CarA_Release(CarA *car) {
         SoundSource_Stop(car->soundIds[0]);
     }
     if ((u32)car->soundIds[1] != 0xFFFFFFFF) {
+        Port_CarEngineRelease(car);
         SoundSource_Stop(car->soundIds[1]);
     }
     if ((u32)car->soundIds[2] != 0xFFFFFFFF) {
@@ -1035,7 +1040,9 @@ s32 CarA_PreMove(void *thing) {
         car->stuckCounter += g_iDeltaTimeMS;
     }
 
-    if ((u32)car->soundIds[1] != 0xFFFFFFFF) {
+    if (Port_CarEngineUpdate(car)) {
+        /* port: its own engine sound, in place of both loops */
+    } else if ((u32)car->soundIds[1] != 0xFFFFFFFF) {
         if (_fabs(car->soundRpmGate) < (maxRpm = GETP(GETP(car->vehicleIface)->engine)->soundRpmRange)) {
             engineVolume = (maxRpm - _fabs(car->rpm)) / maxRpm;
             enginePitch = GETP(GETP(car->vehicleIface)->engine)->minEnginePitch + _fabs(car->rpm) / GETP(car->vehicleIface)->maxRpm;
@@ -1054,7 +1061,7 @@ s32 CarA_PreMove(void *thing) {
             SoundSource_Set(car->soundIds[1], 0, &engineVolume);
         }
     }
-    if ((u32)car->soundIds[0] != 0xFFFFFFFF) {
+    if ((u32)car->soundIds[0] != 0xFFFFFFFF && !Port_CarEngineHas(car)) {
         windVolume = 1.0f - _fabs(car->gradeOrReverse) / 300.0f;
         if (car->driveMode == 2) {
             /* the PC's: by the sound's own pitch scale, from nearly 0 */
@@ -1413,6 +1420,7 @@ void CarA_Draw(CarA *car)
         }
     }
     Port_ReflectCarBegin(car);   /* port: live reflections for the followed car */
+    Port_SkinCarBegin(car);      /* port: the skin its player picked */
     CarA_DrawScript(car);
     if (GETP(GETP(car->vehicleIface)->reflectionGeom) != NULL && StateManager_CurrState() == 5) {
         mtx = *THING_MTX(&car->base);
@@ -1424,6 +1432,7 @@ void CarA_Draw(CarA *car)
     g_pNoRayCollideThing = car;
     MotionState_DrawSlaves(&car->motionState, 0);
     g_pNoRayCollideThing = NULL;
+    Port_SkinCarEnd();
     Port_ReflectCarEnd();
 #undef g_pNoRayCollideThing
 }
@@ -2406,8 +2415,13 @@ s8 CarA_ProcessItemPickup(CarA *car, void *thing) {
     if (Port_OnlinePickup(car, item)) {
         return 0;               /* port: online, its owner's machine decides */
     }
+    if (Port_CollectRefuses(car, item)) {
+        return 0;               /* port: a hidden pickup is for the player alone */
+    }
     picked = 0;
-    Trigger_ItemPickedUp(car, item);
+    if (!Port_CollectOwns(item)) {
+        Trigger_ItemPickedUp(car, item);    /* port: (a hidden one is no part of the mission) */
+    }
     car->pickupId = def->names.h;
     switch (def->type) {
     case 1:
@@ -2478,6 +2492,7 @@ s8 CarA_ProcessItemPickup(CarA *car, void *thing) {
                 spawner->timer = spawner->respawnTime;
             }
             picked = 1;
+            Port_CollectPicked(car, spawner);       /* port: a hidden pickup (Port_Collect.h) */
         }
         break;
     case 11:

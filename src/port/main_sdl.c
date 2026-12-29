@@ -6,7 +6,9 @@
 #include "Port_Mix.h"
 #include "xdl.h"
 #include "../game/include/Port_Convert.h"
+#include "../game/include/Port_ModelExport.h"
 #include "../game/include/Port_TexPack.h"
+#include "../game/include/Port_Proto.h"
 #include "../game/include/Port_Mods.h"
 #include "discord.h"
 
@@ -113,6 +115,7 @@ static void ParseArgs(int argc, char **argv) {
     g_port.gamma = 50;
     g_port.fov = 50;
     g_port.orbitCam = 1;
+    g_port.engineSounds = 1;
     UseRenderer(PORT_RENDERER_AUTO);
     g_port.resScale = PORT_RESSCALE_DEFAULT;
 #ifdef SDL_PLATFORM_ANDROID
@@ -156,6 +159,8 @@ static void ParseArgs(int argc, char **argv) {
             g_port.convertDir = argv[++i];
         } else if (SDL_strcmp(argv[i], "--export-textures") == 0) {
             g_port.exportTextures = 1;
+        } else if (SDL_strcmp(argv[i], "--export-models") == 0) {
+            g_port.exportModels = 1;
         } else if (SDL_strcmp(argv[i], "--install-mod") == 0 && i + 1 < argc) {
             char err[256];   /* a .xmod into the mods folder (Port_Mods.c), then exit */
 
@@ -217,6 +222,8 @@ static void ParseArgs(int argc, char **argv) {
             SDL_Log("                   and exit (what the launcher's Convert page runs)");
             SDL_Log("  --export-textures  write every texture of the game to PNG files in the texture packs");
             SDL_Log("                   folder and exit (with --data or --mix; the launcher's Mods page)");
+            SDL_Log("  --export-models  write every car as a .glb file (for Blender) in the models folder and");
+            SDL_Log("                   exit (with --data or --mix; the launcher's Mods page)");
             SDL_Log("  --install-mod FILE  unpack a .xmod package into the mods folder and exit");
             exit(1);
         }
@@ -563,7 +570,7 @@ static void FindDataDir(void) {
 
 int Port_TryCreateWindow(SDL_WindowFlags flags) {
     flags |= SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (g_port.convertDir != NULL || g_port.exportTextures || Port_MixBuilding() || s_mixScan) {
+    if (g_port.convertDir != NULL || g_port.exportTextures || g_port.exportModels || Port_MixBuilding() || s_mixScan) {
         flags |= SDL_WINDOW_HIDDEN;     /* converting: nothing is shown */
         g_port.fullscreen = 0;
     }
@@ -712,7 +719,7 @@ int hwvx_boot(int argc, char **argv) {
                                          * killed or crashed run still leaves it */
     Port_LogToRedirectedStderr();   /* Windows: a pipe given (the editor) gets the log */
     ParseArgs(argc, argv);
-    if (g_port.convertDir != NULL || g_port.exportTextures || (s_mixRecipe != NULL && (s_mixBuild || s_mixScan))) {
+    if (g_port.convertDir != NULL || g_port.exportTextures || g_port.exportModels || (s_mixRecipe != NULL && (s_mixBuild || s_mixScan))) {
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");  /* the converter shows nothing: no Dock icon either */
     }
     /* what the system lists it as (a volume mixer, a graphics driver): a game */
@@ -729,7 +736,7 @@ int hwvx_boot(int argc, char **argv) {
         s_convertSource = g_port.dataDir;
         Xdl_Use(g_port.convertDir, 0, 1);
         Port_ConvertBegin();
-    } else if (g_port.exportTextures) {
+    } else if (g_port.exportTextures || g_port.exportModels) {
         Port_ConvertBegin();    /* no state of the game runs */
     } else if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {  /* no sound is not fatal (ax.c runs silently) */
         Port_Log("audio: %s", SDL_GetError());
@@ -797,13 +804,25 @@ int hwvx_boot(int argc, char **argv) {
         if (Disc_IsOpen() && !Port_MixActive()) {
             printf("@error a disc image's textures are not exported: extract its files\n");
         } else if (Port_TexPackExportBegin()) {
+            Port_ProtoExportBegin();
             if (Port_MixActive()) {
                 PortMix_ExportAll();
+                Port_ProtoExport();
                 files = Port_TexPackExportEnd();
             } else if (Port_ConvertRun(g_port.dataDir, g_port.dataDir, NULL) == 0) {
+                Port_ProtoExport();
                 files = Port_TexPackExportEnd();
             }
         }
+        if (files >= 0) {
+            printf("@exported %d\n", files);
+        }
+        fflush(stdout);
+        _Exit(files < 0);
+    }
+    if (g_port.exportModels) {
+        int files = Port_ModelExportAll();
+
         if (files >= 0) {
             printf("@exported %d\n", files);
         }

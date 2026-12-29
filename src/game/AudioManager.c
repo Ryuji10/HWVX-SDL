@@ -1,6 +1,7 @@
 #include "common.h"
 #include "World.h"
 #include "Port_BattleAI.h"
+#include "Voice.h"
 
 /* A 3D sound source (SoundManager_CreateSource): plays its sample on a voice
  * while a listener is within farDist, at full volume within nearDist. */
@@ -58,6 +59,24 @@ extern MusicTrack *g_tracks;    /* 0x20 */
 extern s32 g_nextSource;
 extern SoundListener g_listener[];
 extern MusicFade g_globalMusic[3];  /* volume, pitch, tempo */
+
+/* port: the engine a source plays in place of its sample (SoundSource_PortEngine): its id + 1 */
+static s32 s_engineOf[NUM_SOURCES];
+
+void SoundSource_PortEngine(s32 index, s32 engine) {
+    if (index >= 0 && index < NUM_SOURCES) {
+        s_engineOf[index] = engine + 1;
+    }
+}
+
+static void AttachEngine(u32 index, u32 voiceID) {
+    extern Voice g_voice[];
+    Voice *voice = &g_voice[(u8)voiceID];
+
+    if (s_engineOf[index] > 0 && GETP(voice->axv) != NULL) {
+        Port_AXVoiceEngine(GETP(voice->axv), s_engineOf[index] - 1, voice->rate);
+    }
+}
 
 void SoundManager_Create(void) {
     extern s8 g_songLoaded;
@@ -157,6 +176,7 @@ s32 SoundManager_CreateSource(u32 owner) {
         }
     }
     g_sources[g_nextSource].looping = owner;
+    s_engineOf[g_nextSource] = 0;
     g_sources[g_nextSource].pos = g_sources[g_nextSource].vel = g_zeroVector;
     g_sources[g_nextSource].voice = -1;
     g_sources[g_nextSource].sample = -1;
@@ -218,6 +238,7 @@ void SFX_ProcessSource(u32 index) {
                     src->playing = 0;
                     src->voice = GetVoice(src->sample, 5);
                     if (src->voice) {
+                        AttachEngine(index, src->voice);
                         SetVoiceState(src->voice, 1);
                         src->curPan = 0;
                         src->curPitch = 1.0f;

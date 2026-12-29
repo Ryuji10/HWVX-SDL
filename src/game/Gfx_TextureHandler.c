@@ -1,4 +1,5 @@
 #include "common.h"
+#include "Port_Proto.h"
 
 typedef struct Texture {
     u8 name[0x24];              /* 0x00 texture file name, set on load */
@@ -67,6 +68,7 @@ void Gfx_TextureManager_Init(void) {
         m_texture[i].width = 0;
         SETP(m_texture[i].data, NULL);
     }
+    Port_ProtoTexturesLost();   /* port: a pack it keeps has to take new slots */
     Gfx_FontManager_Init();
 }
 

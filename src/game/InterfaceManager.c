@@ -9,6 +9,7 @@
 #include "ThingManager.h"
 #include "AttachThing.h"
 #include "Port_CarGrid.h"
+#include "Port_Skins.h"
 
 /* The target arrow points at the override target, else the main one. */
 static inline Vector4 TargetArrow_GetTargetPos(void) {
@@ -4536,7 +4537,9 @@ void InterfaceManager_RenderObject(Interface *iface, s32 index) {
             SubMatrixToQuaternion((Matrix4 *)(&GETP(slot->car)->mtxRows), (Quaternion *)(&GETP(slot->car)->quat));
             GETP(slot->car)->flags |= 0x80;
             if (GETP(GETP(slot->car)->vtable) == g_carAVTable) {
+                Port_SkinCarBegin((CarA *)GETP(slot->car));   /* port */
                 CarA_DrawReflection(GETP(slot->car));
+                Port_SkinCarEnd();
             } else {
                 THING_VFN(GETP(slot->car), THING_V_DRAW, void (*)(Thing *))(GETP(slot->car));
             }
@@ -4558,9 +4561,14 @@ void InterfaceManager_RenderObject(Interface *iface, s32 index) {
                 }
                 break;
             case 0:
-            case 1:
+            case 1: {
+                u16 was = slot->texture;
+
+                slot->texture = Port_CarGridPicture(iface, slot);   /* port: a skinned car's picture */
                 InterfaceManager_DrawObject_Standard_Image(slot);
+                slot->texture = was;
                 break;
+            }
             case 2:
                 InterfaceManager_DrawObject_Standard_Geometry(slot, iface);
                 break;

@@ -119,6 +119,10 @@ int GX_TexRepFind(u32 image) {
     return 0;
 }
 
+const char *GX_TexRepPath(int file) {
+    return file >= 0 && file < s.count ? s.files[file].path : NULL;
+}
+
 u32 GX_TexRepKey(int file) {
     return ((u32)file * 0x9E3779B1u ^ s.generation * 0x85EBCA6Bu) | 1;
 }

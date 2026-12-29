@@ -358,6 +358,20 @@ static int EnvIs(int *cache, const char *name, const char *on) {
     return *cache;
 }
 
+int Port_EngineSounds(void) {
+    static int env = -2;
+    int on = EnvIs(&env, "HWVX_ENGINESOUNDS", "1");
+
+    return on >= 0 ? on : g_port.engineSounds;
+}
+
+int Port_CollectEditing(void) {
+    static int env = -2;
+    int on = EnvIs(&env, "HWVX_COLLECTEDIT", "1");
+
+    return on >= 0 ? on : g_port.collectEdit;
+}
+
 const char *Port_TexPackSetting(void) {
     return g_port.texPack;
 }
@@ -370,7 +384,7 @@ int Port_PCTexturesLookGC(void) {
     static int env = -2;
     int pc = EnvIs(&env, "HWVX_PC_TEXTURES", "pc");
 
-    if (g_port.exportTextures) {
+    if (g_port.exportTextures || g_port.exportModels) {
         return 1;   /* the PNG files are in the GameCube look, whatever is played (game/Port_TexPack.c) */
     }
     if (Port_MixActive()) {
@@ -610,6 +624,14 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
             g_port.discord = 1;
         } else if (SDL_strcmp(line, "discord=off") == 0) {
             g_port.discord = 0;
+        } else if (SDL_strcmp(line, "enginesounds=new") == 0) {
+            g_port.engineSounds = 1;
+        } else if (SDL_strcmp(line, "enginesounds=original") == 0) {
+            g_port.engineSounds = 0;
+        } else if (SDL_strcmp(line, "collectedit=on") == 0) {
+            g_port.collectEdit = 1;
+        } else if (SDL_strcmp(line, "collectedit=off") == 0) {
+            g_port.collectEdit = 0;
         } else if (SDL_strcmp(line, "orbitcam=on") == 0) {
             g_port.orbitCam = 1;
         } else if (SDL_strcmp(line, "orbitcam=off") == 0) {
@@ -670,7 +692,7 @@ static void SaveConfig(int w, int h, int full) {
                      "aniso=%d\ntexsharp=%s\nfpshud=%s\npctextures=%s\n"
                      "mainmenu=%s\nsplitlod=%s\nmovies=%s\nmousesteer=%s\norbitcam=%s\nsubsteps=%s\nfallfix=%s\n"
                      "drawdist=%s\nstereo=%s\nrenderer=%s\n"
-                     "resscale=%s\nresfilter=%s\nprompts=%s\ntexturepack=%s\nreflections=%s\ndiscord=%s\n",
+                     "resscale=%s\nresfilter=%s\nprompts=%s\ntexturepack=%s\nreflections=%s\ndiscord=%s\ncollectedit=%s\nenginesounds=%s\n",
                      full, g_port.vsync, g_port.maxFps, g_port.gamma, g_port.fov,
                      g_port.aniso, g_port.texSharp ? "on" : "off", g_port.fpsHud ? "on" : "off",
                      g_port.pcTexturesPC ? "pc" : "gc", g_port.originalMainMenu ? "original" : "port",
@@ -686,7 +708,8 @@ static void SaveConfig(int w, int h, int full) {
                                              ? g_port.resScale : PORT_RESSCALE_DEFAULT],
                      g_port.resNearest ? "nearest" : "linear",
                      Port_PromptsName(g_port.prompts), g_port.texPack,
-                     s_reflectNames[Port_ReflectSaved()], g_port.discord ? "on" : "off");
+                     s_reflectNames[Port_ReflectSaved()], g_port.discord ? "on" : "off", g_port.collectEdit ? "on" : "off",
+                     g_port.engineSounds ? "new" : "original");
     if (!SDL_SaveFile(path, buf, (size_t)n)) {
         Port_Log("graphics.cfg: %s", SDL_GetError());
     }

@@ -1,6 +1,7 @@
 #include "common.h"
 #include "Gfx.h"
 #include "Port_Reflect.h"
+#include "gx_skin.h"
 
 
 extern GXColor white;
@@ -63,7 +64,8 @@ typedef struct GDLAlphaGroup {
     f32 matrix[4][4];
     PTR32(struct Geometry) geometry;
     s32 group;
-    u8 pad48[0x4C - 0x48];
+    u8 skin;                  /* 0x48 port: GX_SkinSlot */
+    u8 pad49[0x4C - 0x49];
     GXColor color;
     u8 useBaseColor;
     u8 window;
@@ -88,7 +90,7 @@ typedef struct GDLDrawEntry {
     u32 matrix;
     s32 lightState;
     u8 useBaseColor;
-    u8 unused11;
+    u8 skin;                  /* port: GX_SkinSlot (0x11, unused) */
     u8 envmapState;
     u8 pad13;
 } GDLDrawEntry;
@@ -205,7 +207,7 @@ typedef struct DLGroup {
     u16 matrix;
     u16 next;                 /* 0x0A next group in the texture bucket */
     u8 group;
-    u8 lod;                   /* 0x0D LOD picked by Gfx_GetCullLODGX */
+    u8 lod;                   /* 0x0D clipped, by Gfx_GetCullLODGX; port: | GX_SkinSlot << 1 */
     u8 blendMode;             /* 0x0E see Render_StateBlendMode */
     u8 window;
 } DLGroup;
@@ -278,7 +280,9 @@ void Render_GeometryListSplitScreen(void) {
                     } else {
                         Gfx_SetWorldMatrix(matrix);
                     }
+                    GX_SkinUse(g_pDL->opaqueGroups[i].lod >> 1);
                     RenderGroup(geometry, g_pDL->opaqueGroups[i].group, matrix);
+                    GX_SkinUse(0);
                 }
             }
             for (i = 0; i < g_pDL->numLitGroups; i++) {
@@ -291,7 +295,9 @@ void Render_GeometryListSplitScreen(void) {
                     } else {
                         Gfx_SetWorldMatrix(matrix);
                     }
+                    GX_SkinUse(g_pDL->litGroups[i].lod >> 1);
                     RenderGroup(geometry, g_pDL->litGroups[i].group, matrix);
+                    GX_SkinUse(0);
                 }
             }
             for (i = 0; i < g_pDL->numAlphaGroups; i++) {
@@ -303,7 +309,9 @@ void Render_GeometryListSplitScreen(void) {
                     } else {
                         Gfx_SetWorldMatrix(matrix);
                     }
+                    GX_SkinUse(g_pDL->alphaGroups[i].lod >> 1);
                     RenderGroup(geometry, g_pDL->alphaGroups[i].group, matrix);
+                    GX_SkinUse(0);
                 }
             }
         }
@@ -326,7 +334,9 @@ void Render_GeometryList(void) {
         }
         m_curLightState = g_pGDL->drawEntries[i].lightState;
         m_curEnvmapState = g_pGDL->drawEntries[i].envmapState;
+        GX_SkinUse(g_pGDL->drawEntries[i].skin);
         Render_Geometry(geometry, matrix);
+        GX_SkinUse(0);
         if (g_pGDL->drawEntries[i].useBaseColor) {
             Gfx_DisableState(0x10);
         }
@@ -644,7 +654,7 @@ void Render_DrawOpaqueGroup(Geometry *geometry, u32 group, void *matrix) {
 }
 
 
-void Render_DrawAlphaGroup(u16 index) {
+static void DrawAlphaGroup(u16 index) {
     GeometryGroup *grp;
     GDLAlphaGroup *ag;
     UVScroll *scroll;
@@ -720,6 +730,12 @@ void Render_DrawAlphaGroup(u16 index) {
         Render_StateZWriteEnable(0);
     }
     Gfx_SetWorldMatrix(NULL);
+}
+
+void Render_DrawAlphaGroup(u16 index) {
+    GX_SkinUse(g_pGDL->alphaGroups[index].skin);     /* port: in the skin it was listed in (Port_Skins.c) */
+    DrawAlphaGroup(index);
+    GX_SkinUse(0);
 }
 
 

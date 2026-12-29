@@ -64,7 +64,7 @@ static const struct {
 };
 
 /* Slots (g_pKeyToDI): 0 Start, 2-5 left/right/up/down, 6 B, 7 X, 9 A. */
-enum { SLOT_START = 0, SLOT_LEFT = 2, SLOT_RIGHT = 3, SLOT_UP = 4, SLOT_DOWN = 5, SLOT_B = 6, SLOT_X = 7, SLOT_A = 9 };
+enum { SLOT_START = 0, SLOT_LEFT = 2, SLOT_RIGHT = 3, SLOT_UP = 4, SLOT_DOWN = 5, SLOT_B = 6, SLOT_X = 7, SLOT_Y = 8, SLOT_A = 9 };
 
 #define KEY(k) (keys & (1u << (k)))
 
@@ -136,6 +136,7 @@ void Port_KeyboardSlots(VirtualPad *pad) {
         if (KEY(PORT_KEY_ENTER)) now |= 1u << SLOT_A;
         if (KEY(PORT_KEY_ESCAPE)) now |= 1u << SLOT_B;
         if (KEY(PORT_KEY_X)) now |= 1u << SLOT_X;   /* the X button (stats) */
+        if (KEY(PORT_KEY_C)) now |= 1u << SLOT_Y;   /* the Y button (skins, Port_CarGrid.c) */
     } else {
         if (KEY(PORT_KEY_UP)) now |= 1u << SLOT_UP;
         if (KEY(PORT_KEY_DOWN)) now |= 1u << SLOT_DOWN;
@@ -146,6 +147,7 @@ void Port_KeyboardSlots(VirtualPad *pad) {
         if (KEY(PORT_KEY_ENTER)) now |= 1u << SLOT_A | (StateManager_CurrState() == 5 ? 0 : 1u << SLOT_START);
         if (KEY(PORT_KEY_ESCAPE)) now |= 1u << SLOT_B;
         if (KEY(PORT_KEY_X)) now |= 1u << SLOT_X;   /* the X button (stats) */
+        if (KEY(PORT_KEY_C)) now |= 1u << SLOT_Y;   /* the Y button (skins, Port_CarGrid.c) */
     }
     /* A held arrow presses again each time the operating system repeats it,
      * at most once a frame, as the PC release's menus do (they step on every

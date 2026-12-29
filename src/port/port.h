@@ -264,6 +264,9 @@ void Port_TexturesWiden(void);
 #define PORT_MOD_IMAGE_TEXTURES 32
 /* Past those, the live reflections' pictures (game/Port_Reflect.c): texture objects only. */
 #define PORT_REFLECT_TEXTURES 9
+/* Past those, the skins' pictures on the vehicle select (game/Port_Skins.c): texture objects only. */
+#define PORT_ICON_TEXTURES 80
+#define PORT_ICON_FIRST (PORT_MAX_TEXTURES + PORT_PROMPT_TEXTURES + PORT_MOD_IMAGE_TEXTURES + PORT_REFLECT_TEXTURES)
 /* The PC release's texture formats (pack header u16 0) as Texture.format
  * (Render_Texture_.c) once Port_Data.c has read them: PORT_TEX_PC | format,
  * clear of the GameCube's 0-4. gx_tex.c decodes them as port-only GX formats,
@@ -317,7 +320,7 @@ u32 Port_GameHeapMB(void);         /* the game heap's size, MB */
 enum {
     PORT_KEY_UP, PORT_KEY_DOWN, PORT_KEY_LEFT, PORT_KEY_RIGHT, PORT_KEY_ENTER, PORT_KEY_ESCAPE,
     PORT_KEY_SPACE, PORT_KEY_CTRL, PORT_KEY_SHIFT, PORT_KEY_A, PORT_KEY_D, PORT_KEY_W, PORT_KEY_S,
-    PORT_KEY_GRAVE, PORT_KEY_X,
+    PORT_KEY_GRAVE, PORT_KEY_X, PORT_KEY_C,
 };
 u32 Port_KeyboardKeys(void);
 /* Mouse steering (pad.c), the PC release's, off by default: graphics.cfg
@@ -340,6 +343,7 @@ int Port_PadStickClicked(s32 chan);
  * screens (game/Port_CarGrid.c). */
 int Port_PadPage(s32 chan);
 const char *Port_PadPageName(s32 input, int right);
+const char *Port_PadYName(s32 input);        /* the Y button's (the vehicle select's skins) */
 void Port_MouseSteerWant(int racing);
 u32 Port_MouseSteerRead(f32 *dx, f32 *dy);
 /* The two physics guards below share one rule. Each is a row on the launcher's Settings page and
@@ -402,6 +406,18 @@ void Port_PromptsRestore(int old);
  * entry's thumbnail in ids.lock), made at the size of texture `like` (the base picture it stands
  * in for), or -1 (not one, or not loadable: logged once). */
 s32 Port_ModImageTexture(const char *link, s32 like);
+/* A PNG file (Port_ModImages.c's limits) as a GameCube RGBA8 picture, at its own size or as much smaller as
+ * `max` a side; SDL_malloc'd, NULL if it can't be read. And w x h RGBA8 pixels, bottom row first, as one. */
+u8 *Port_PictureLoad(const char *path, int max, int *w, int *h);
+/* The port's engine sounds are on (graphics.cfg enginesounds=new|original; enginesnd.c). */
+int Port_EngineSounds(void);
+/* An AX voice plays engine `engine` (enginesnd.h) in place of its sample, recorded at `rate`. */
+void Port_AXVoiceEngine(void *axVoice, int engine, u32 rate);
+/* The keys that place hidden pickups are on (game/Port_Collect.c). */
+int Port_CollectEditing(void);
+/* A PNG file as it is, at most max a side: RGBA8, top row first (SDL_free it), or NULL. */
+u8 *Port_PictureRead(const char *path, int max, int *w, int *h);
+u8 *Port_PictureToGX(const u8 *rgba, int w, int h);
 /* port.c: a repeatable run (HWVX_DETERMINISTIC, HWVX_SEED, HWVX_FIXEDSTEP):
  * the random seed to use (fallback when none is set), and the fixed frame
  * step in microseconds (0: measured time). */

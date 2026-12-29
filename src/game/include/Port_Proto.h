@@ -10,6 +10,7 @@
 struct DataPackRef;
 struct DataPack;
 struct CarA;
+struct CarAInfo;
 struct InterfaceHudInfo;
 
 /* Port_ContentData.c LoadIdsLock: the prototype's entries in ids.lock as the
@@ -32,9 +33,30 @@ u32 Port_ProtoLink(const char *link, u32 type, u32 id, const char **source);
 /* A texture of a prototype pack the registry keeps (archive "~HW_IPack",
  * rest "interface_3/texture/19"): its texture id, -1 if none. */
 s32 Port_ProtoTexture(const char *archive, const char *rest);
+/* Port_TexPack.c: that pack's pictures, if it is loaded, are to be registered (Port_TexPackLoaded);
+ * and every prototype pack the game loads in this mode, one after the other, through
+ * Port_TexPackExport (Begin before the release's). */
+void Port_ProtoThumbsLoaded(void);
+/* Gfx_TextureManager_Init: every texture slot was emptied (the title, and each change between the
+ * menus and a level), those of that pack too. */
+void Port_ProtoTexturesLost(void);
+void Port_ProtoExportBegin(void);
+void Port_ProtoExport(void);
+/* The prototype's car n as the vehicle select names it, without the "*"; *inGame: in this mode, as a
+ * car of its own. NULL past its last. */
+const char *Port_ProtoCarName(u32 n, int *inGame);
 /* FileStreaming_InitializeDataPack: a prototype pack, once fixed up (its
  * cars' camera modes the release has). */
 void Port_ProtoPackLoaded(struct DataPack *pack, const char *name, u32 type, u32 id);
+/* Port_ProtoCars.c. Loading (LoadDataPack, maybe on the loading thread): a
+ * prototype car pack is in, load the release's car the three prototype-only
+ * cars are finished with beside it. Shadow, Finish: for a car of a pack fixed
+ * up. */
+void Port_ProtoCarLoading(struct DataPack *pack, const char *name, u32 type, u32 id);
+void Port_ProtoCarShadow(struct DataPack *pack, struct CarAInfo *ci);
+void Port_ProtoCarFinish(struct DataPack *pack, struct CarAInfo *ci, const char *name, u32 id);
+/* The prototype's debug readouts are on (proto_debughud). */
+int Port_ProtoDebugHud(void);
 /* LoadWorldProcess, the world pack just loaded (not yet refreshed): a
  * prototype world's records in the release's layout. */
 void Port_ProtoWorldLoaded(struct DataPack *pack);

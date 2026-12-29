@@ -25,6 +25,9 @@ int Disc_IsImageName(const char *path);
  * no such file. */
 SDL_IOStream *Disc_OpenFile(const char *name);
 
+/* Every file of the open image, its folders separated by '/'. */
+void Disc_EachFile(void (*fn)(const char *path, void *user), void *user);
+
 /* The six-character game ID (GHWE78 for the US release), or "". */
 const char *Disc_GameID(void);
 

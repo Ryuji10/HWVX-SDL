@@ -21,6 +21,8 @@ void Port_TexPacksChoose(int i);
 
 /* The game starts: the chosen pack's files are listed. */
 void Port_TexPackInit(void);
+/* The pictures drawn are listed again, over the data packs loaded so far (the skins' changed). */
+void Port_TexPacksReload(void);
 /* A data pack's textures are set up / let go (as Port_ModsPackLoaded, Port_ModsPackReleased);
  * its archive, type and id. */
 void Port_TexPackLoaded(void *dataPack, const char *name, unsigned type, unsigned id);
@@ -34,8 +36,15 @@ void Port_TexPackWorldLoaded(void);
 int Port_TexPackExportBegin(void);
 int Port_TexPackExporting(void);
 void Port_TexPackExport(void *dataPack, const char *name, unsigned type, unsigned id);
+/* A pack that did not load: in the report (report.txt, beside same.txt). */
+void Port_TexPackExportFailed(const char *name, unsigned type, unsigned id);
 int Port_TexPackExportEnd(void);
 
+/* The name in the export of texture `index` of a data pack (its archive, type and id): "HW_Cars/car_3/0". */
+void Port_TexPackTextureName(const void *dataPack, const char *name, unsigned type, unsigned id, unsigned index, char *out,
+                             size_t size);
+/* The same of the picture of car `car` (the release's, or proto: the prototype's) on the vehicle select. */
+void Port_TexPackIconName(int proto, unsigned car, char *out, size_t size);
 /* The release's car `car` as the vehicle select names it, or NULL. */
 const char *Port_TexPackCarName(int car);
 

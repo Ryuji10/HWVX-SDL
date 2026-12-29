@@ -26,6 +26,9 @@ s32 Port_SelectScale(const Interface *iface, u32 var, s32 steps);
 /* Whether the grid is open on this screen. */
 int Port_CarGridOpen(const Interface *iface);
 int Port_CarGridHides(const Interface *iface, u32 i);
+/* The texture an image of the screen is drawn with: a car's picture in the strip is the one of the skin
+ * it wears (Port_Skins.h). */
+u16 Port_CarGridPicture(const Interface *iface, const InterfaceObject *o);
 void Port_CarGridDraw(Interface *iface);
 
 /* From the vehicle select's callback: the strip is still running, so the car

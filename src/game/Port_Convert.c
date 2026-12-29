@@ -314,7 +314,7 @@ static const char *ConvertFile(PackFile *pf, u32 *done, u32 total) {
         EnsureRefs(pf, e, 0);
         if (!DataPack_LoadFile(pf->name, HND(pack), e->type, e->id) || GETP(pack->soundIDs) == NULL) {
             if (Port_TexPackExporting()) {
-                Port_Log("export: %s, type %u, %u: did not load", pf->name, e->type, e->id);
+                Port_TexPackExportFailed(pf->name, e->type, e->id);
                 ++*done;
                 continue;
             }

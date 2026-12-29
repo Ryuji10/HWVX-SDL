@@ -23,6 +23,7 @@
 #include "gx_render.h"
 #include "gx_texmod.h"
 #include "gx_texrep.h"
+#include "gx_skin.h"
 
 enum {
     TF_I4 = 0, TF_I8 = 1, TF_IA4 = 2, TF_IA8 = 3, TF_RGB565 = 4, TF_RGB5A3 = 5,
@@ -748,7 +749,7 @@ static void *Upload(int fmt, int gxr, const u8 *image, int w, int h, int levels,
             memset(buf, 0, (size_t)lw * lh * 4);
             DecodeLevel(fmt, image, lw, lh, buf);
             if (mod != NULL) {
-                GX_TexModApply(mod, buf, lw, lh);   /* a mod's colour recipe, on the decoded image */
+                GX_TexModApply(mod, buf, lw, lh, fmt >= GX_TF_PORT);   /* a mod's colour recipe, on the decoded image */
             }
             if (squared) {
                 SquareColours(buf, lw, lh);
@@ -794,6 +795,7 @@ static TexData *Acquire(int fmt, const u8 *image, int w, int h, int levels, int 
     content = HashContent(image, size, (u64)fmt << 48 ^ (u64)w << 32 ^ (u64)h << 16 ^ (u64)levels << 4 ^ (u64)squared);
     if (mod != NULL) {
         content = HashContent((const u8 *)mod->m, sizeof(mod->m), content);
+        content = mod->numPaint > 0 ? HashContent((const u8 *)mod->paint, (u32)((size_t)mod->numPaint * sizeof(*mod->paint)), content) : content;
     }
     for (i = 0; i < TEX_CACHE; i++) {
         if (s_data[i].refs != 0 && share && s_data[i].content == content) {
@@ -901,7 +903,7 @@ int GX_PortDecodeTexObj(const GXTexObj *obj, int level, u8 *rgba) {
     memset(rgba, 0, (size_t)lw * lh * 4);
     DecodeLevel(info.fmt, image, lw, lh, rgba);
     if (mod != NULL) {
-        GX_TexModApply(mod, rgba, lw, lh);
+        GX_TexModApply(mod, rgba, lw, lh, info.fmt >= GX_TF_PORT);
     }
     if (info.squared) {
         SquareColours(rgba, lw, lh);
@@ -1036,7 +1038,7 @@ static void *RepTex(int file, const GXTexObj *obj, u32 sizeKey, const GXTexMod *
                 return NULL;                /* the next frame's */
             }
             if (mod != NULL) {
-                GX_TexModApply(mod, img->px, (int)img->texels, 1);
+                GX_TexModApply(mod, img->px, (int)img->texels, 1, info.fmt >= GX_TF_PORT && !info.squared);
             }
             data = room;
             data->tex = g_gxr->texCreate(GXR_TEX_RGBA8, img->w, img->h, img->levels);
@@ -1100,7 +1102,8 @@ void *GX_TexGet(const GXTexObj *obj, GXSampler *samp) {
     int levels = 1, squared;
     u32 key = d[1] ^ (u32)fmt * 0x9E3779B1u, hash, oldest = 0, i;   /* fmt: up to the port's 0x4F */
     u64 t0;
-    const GXTexMod *mod;
+    const GXTexMod *mod, *skinMod;
+    int file = 0;       /* + 1 */
 
     if (d[0] - LIVE_IMAGE < NUM_LIVE) {
         Sampler(d, 1, samp);
@@ -1134,13 +1137,19 @@ void *GX_TexGet(const GXTexObj *obj, GXSampler *samp) {
     squared = fmt >= GX_TF_PORT && Port_PCTexturesLookGC();
     key ^= (u32)squared << 31;
     mod = GX_TexModFor(d[0]);   /* a mod's colour recipe on this texture (gx_texmod.h) */
+    if (g_gxSkin != 0 && GX_SkinFind(g_gxSkin, d[0], &file, &skinMod)) {   /* the skin the car being drawn wears (gx_skin.h) */
+        file++;
+        mod = file != 0 || skinMod != NULL ? skinMod : mod;
+    }
     if (mod != NULL) {
         key ^= mod->key;
     }
     s_useClock++;
-    if (g_gxTexReps != 0) {     /* a texture pack's picture (gx_texrep.h) */
-        int file = GX_TexRepFind(d[0]);
-        void *tex = file != 0 ? RepTex(file - 1, obj, d[1], mod, samp) : NULL;
+    if (g_gxTexReps != 0 || file != 0) {     /* a texture pack's picture (gx_texrep.h) */
+        void *tex;
+
+        file = file != 0 ? file : GX_TexRepFind(d[0]);
+        tex = file != 0 ? RepTex(file - 1, obj, d[1], mod, samp) : NULL;
 
         if (tex != NULL) {
             return tex;

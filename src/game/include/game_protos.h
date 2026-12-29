@@ -341,6 +341,7 @@ s32 DataPack_LoadFile(char *name, s32 arg1, u32 type, u32 id);
 void DataPack_LoadQuadPack(s32 file, QuadPack *quad);
 void DataPack_RefreshPtrs(DataPack *pack);
 void DataPack_RefreshQuadPackPtrs(DataPack *pack, QuadPack *quad);
+void DataPack_LoadTextures(DataPack *pack);
 void DataPack_RefreshTextures(DataPack *pack);
 void DataPack_ReleaseDataPack(DataPack *pack);
 void DataPack_ReleaseQuadPack(QuadPack *pack);
@@ -494,6 +495,7 @@ s32 GameSettings_GetMemoryCardStatus(s32 device, s8 bForce);
 u8 GameSettings_GetNumOfPlayers(void);
 void GameSettings_GetSaveGameName(s32 *letters);
 s8 GameSettings_IsCheatEnabled(s32 cheat);
+void GameSettings_PortNoteFound(void);   /* port */
 s32 GameSettings_LoadDefaultMemoryCardData(void);
 u8 GameSettings_LoadGame(void);
 void GameSettings_ResetControllerConfig(s32 player);

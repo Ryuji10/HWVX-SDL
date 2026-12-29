@@ -1,5 +1,6 @@
 #include "common.h"
 #include "Gfx.h"
+#include "gx_skin.h"
 f32 Port_DrawDistFarPlane(f32 farPlane);   /* port: Port_DrawDist.c */
 s32 Port_DrawDistNoCull(void);
 
@@ -12,7 +13,7 @@ typedef struct GDLDrawEntry {
     s32 matrix;
     s32 lightState;
     u8 useBaseColor;
-    u8 unused11;
+    u8 skin;                  /* port: GX_SkinSlot (0x11, unused) */
     u8 envmapState;
     u8 pad13;
 } GDLDrawEntry;
@@ -147,7 +148,7 @@ void Gfx_DrawGeometry(s32 geometry, s32 matrix) {
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].color = g_state.baseColor;
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].lightState = Gfx_GetLightState();
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].envmapState = Gfx_GetEnvmapState();
-    g_pGDL->drawEntries[g_pGDL->numDrawEntries].unused11 = 0;
+    g_pGDL->drawEntries[g_pGDL->numDrawEntries].skin = GX_SkinSlot();
     g_pGDL->numDrawEntries++;
 }
 
@@ -158,7 +159,7 @@ void Gfx_DrawGeometry_MatrixNotCached(s32 geometry, s32 matrix) {
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].color = g_state.baseColor;
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].lightState = Gfx_GetLightState();
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].envmapState = Gfx_GetEnvmapState();
-    g_pGDL->drawEntries[g_pGDL->numDrawEntries].unused11 = 0;
+    g_pGDL->drawEntries[g_pGDL->numDrawEntries].skin = GX_SkinSlot();
     g_pGDL->numDrawEntries++;
 }
 
@@ -169,7 +170,7 @@ void Gfx_DrawGeometry_QuaternionScalePos(s32 geometry, s32 quat, s32 scale, s32 
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].color = g_state.baseColor;
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].lightState = Gfx_GetLightState();
     g_pGDL->drawEntries[g_pGDL->numDrawEntries].envmapState = Gfx_GetEnvmapState();
-    g_pGDL->drawEntries[g_pGDL->numDrawEntries].unused11 = 0;
+    g_pGDL->drawEntries[g_pGDL->numDrawEntries].skin = GX_SkinSlot();
     g_pGDL->numDrawEntries++;
 }
 

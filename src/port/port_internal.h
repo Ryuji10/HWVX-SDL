@@ -53,6 +53,10 @@ typedef struct PortState {
                               * its own 12 contacts a frame, so one car wedged out of bounds cannot run
                               * the frame's shared cap out and freeze every other car. 0: the release's
                               * shared 102 (game/ThingManager.c). */
+    int engineSounds;        /* 1: the port's engine sounds (graphics.cfg enginesounds=new|original, default new;
+                              * HWVX_ENGINESOUNDS=1|0 overrides; enginesnd.c) */
+    int collectEdit;         /* 1: the keys that place hidden pickups (graphics.cfg collectedit=on, the launcher's
+                              * Settings; HWVX_COLLECTEDIT overrides; game/Port_Collect.c) */
     int discord;             /* 1: the Discord status (graphics.cfg discord=on, the launcher's Settings;
                               * HWVX_DISCORD overrides; discord.h) */
     int fallFix;             /* 1: the out-of-world guard (graphics.cfg fallfix=on, the launcher's
@@ -81,6 +85,7 @@ typedef struct PortState {
                               * Settings; --pc-pan and HWVX_PC_PAN override it in Port_PCPan, game/Voice_.c) */
     char texPack[64];        /* the texture pack's folder name, "" none (graphics.cfg texturepack=; game/Port_TexPack.c) */
     int exportTextures;      /* --export-textures: every texture to PNG files, then exit (game/Port_TexPack.c) */
+    int exportModels;        /* --export-models: every car to a model file, then exit (game/Port_ModelExport.c) */
     const char *convertDir;  /* --convert-xdl DIR: convert the data to the .xdl cache there
                               * and exit (game/Port_Convert.c) */
     const char *program;     /* argv[0]: the launcher starts the converter with it */

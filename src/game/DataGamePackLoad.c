@@ -925,15 +925,11 @@ void DataPack_RefreshQuadPackPtrs(DataPack *pack, QuadPack *quad)
 }
 
 
-void DataPack_RefreshTextures(DataPack *pack) {
-    u8 *base;
+/* port: DataPack_RefreshTextures's first half: the pack's textures into slots of the texture table. */
+void DataPack_LoadTextures(DataPack *pack) {
     u32 texData;
-    u32 id;
     u32 i;
-    u32 idx;
-    u32 texID;
 
-    base = GETP(pack->base);
     Gfx_LoadPalettes_RAM(GETP(pack->paletteData), HND(GETP(pack->palettes)));
     {
         /* port: textureData is a handle; Gfx_LoadTexture_RAM advances a pointer */
@@ -949,6 +945,17 @@ void DataPack_RefreshTextures(DataPack *pack) {
             }
         }
     }
+}
+
+void DataPack_RefreshTextures(DataPack *pack) {
+    u8 *base;
+    u32 id;
+    u32 i;
+    u32 idx;
+    u32 texID;
+
+    base = GETP(pack->base);
+    DataPack_LoadTextures(pack);
     for (i = 0; i < pack->numRelocs; i++) {
         id = GETP(pack->relocs)[i * 2 + 1];
         if (id & 0xFFFF0000) {

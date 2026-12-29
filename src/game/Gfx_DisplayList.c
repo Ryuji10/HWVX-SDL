@@ -1,5 +1,6 @@
 #include "common.h"
 #include "Gfx.h"
+#include "gx_skin.h"
 
 
 typedef struct GDLSprite {
@@ -111,7 +112,7 @@ typedef struct DLGroup {
     u16 matrix;
     u16 next;                 /* 0x0A next group in the texture bucket */
     u8 group;
-    u8 lod;                   /* 0x0D LOD picked by Gfx_GetCullLODGX */
+    u8 lod;                   /* 0x0D clipped, by Gfx_GetCullLODGX (read nowhere); port: | GX_SkinSlot << 1 */
     u8 blendMode;             /* 0x0E see Render_StateBlendMode */
     u8 window;
 } DLGroup;
@@ -153,7 +154,8 @@ typedef struct GDLAlphaGroup {
     f32 matrix[4][4];
     s32 geometry;             /* 0x40 Geometry handle */
     s32 group;                /* 0x44 group index within the geometry */
-    u8 pad48[0x4C - 0x48];
+    u8 skin;                  /* 0x48 port: GX_SkinSlot */
+    u8 pad49[0x4C - 0x49];
     GXColor color;
     u8 useBaseColor;          /* 0x50 use color instead of lighting */
     u8 window;
@@ -177,7 +179,7 @@ typedef struct GDLDrawEntry {
     u32 matrix;
     s32 lightState;
     u8 useBaseColor;          /* 0x10 use color instead of lighting */
-    u8 unused11;              /* always 0, ignored by Gfx_GetCullLODGX */
+    u8 skin;                  /* 0x11 port: GX_SkinSlot (always 0, ignored by Gfx_GetCullLODGX) */
     u8 envmapState;
     u8 pad13;
 } GDLDrawEntry;
@@ -516,6 +518,7 @@ void DisplayList_AddAlphaGroup(s32 geometryHandle, s32 groupIndex, u32 matrix, u
     g_pGDL->alphaGroups[g_pGDL->numAlphaGroups].geometry = geometryHandle;
     g_pGDL->alphaGroups[g_pGDL->numAlphaGroups].group = groupIndex;
     g_pGDL->alphaGroups[g_pGDL->numAlphaGroups].window = g_currentWindow;
+    g_pGDL->alphaGroups[g_pGDL->numAlphaGroups].skin = GX_SkinSlot();
     if (g_CurrentViews != 1) {
         Gfx_SetWorldMatrix(Gfx_GetWorldMatrixState(matrix));
     }
@@ -856,10 +859,13 @@ void DisplayList_RenderGXList(void) {
     if (g_CurrentViews == 1) {
         for (j = 0; j < g_pGDL->numDrawEntries; j++) {
             matrix = Gfx_GetWorldMatrixState(g_pGDL->drawEntries[j].matrix);
-            geometry = Gfx_GetCullLODGX(GETP(g_pGDL->drawEntries[j].geometry), matrix, &lod, g_pGDL->drawEntries[j].unused11);
+            geometry = Gfx_GetCullLODGX(GETP(g_pGDL->drawEntries[j].geometry), matrix, &lod, g_pGDL->drawEntries[j].skin);
             if (geometry) {
+                GX_SkinUse(g_pGDL->drawEntries[j].skin);
                 DisplayList_AddGeometry(geometry, g_pGDL->drawEntries[j].matrix, g_pGDL->drawEntries[j].lightState,
-                                        lod, g_pGDL->drawEntries[j].useBaseColor, g_pGDL->drawEntries[j].color);
+                                        lod | g_pGDL->drawEntries[j].skin << 1, g_pGDL->drawEntries[j].useBaseColor,
+                                        g_pGDL->drawEntries[j].color);
+                GX_SkinUse(0);
             }
         }
         for (j = 0; j < g_pGDL->numLODEntries; j++) {
@@ -871,11 +877,13 @@ void DisplayList_RenderGXList(void) {
             for (view = 1; view < 5; view++) {
                 if (g_CurrentViews & (1 << view)) {
                     Gfx_SetRenderWindow(view);
-                    geometry = Gfx_GetCullLODGX(GETP(g_pGDL->drawEntries[i].geometry), matrix, &lod2, g_pGDL->drawEntries[i].unused11);
+                    geometry = Gfx_GetCullLODGX(GETP(g_pGDL->drawEntries[i].geometry), matrix, &lod2, g_pGDL->drawEntries[i].skin);
                     if (geometry) {
-                        DisplayList_AddGeometry(geometry, g_pGDL->drawEntries[i].matrix,
-                                                g_pGDL->drawEntries[i].lightState, lod2, g_pGDL->drawEntries[i].useBaseColor,
+                        GX_SkinUse(g_pGDL->drawEntries[i].skin);
+                        DisplayList_AddGeometry(geometry, g_pGDL->drawEntries[i].matrix, g_pGDL->drawEntries[i].lightState,
+                                                lod2 | g_pGDL->drawEntries[i].skin << 1, g_pGDL->drawEntries[i].useBaseColor,
                                                 g_pGDL->drawEntries[i].color);
+                        GX_SkinUse(0);
                     }
                 }
             }

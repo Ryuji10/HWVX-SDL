@@ -19,7 +19,7 @@ typedef struct Texture {
 
 extern Texture *m_texture;
 
-GXTexObj m_gxTexObjArray[PORT_MAX_TEXTURES + PORT_PROMPT_TEXTURES + PORT_MOD_IMAGE_TEXTURES + PORT_REFLECT_TEXTURES];   /* port: 511; then the prompts' (Port_Prompts.c), mods' pictures (Port_ModImages.c), the reflections (Port_Reflect.c) */
+GXTexObj m_gxTexObjArray[PORT_MAX_TEXTURES + PORT_PROMPT_TEXTURES + PORT_MOD_IMAGE_TEXTURES + PORT_REFLECT_TEXTURES + PORT_ICON_TEXTURES];   /* port: 511; then the prompts' (Port_Prompts.c), mods' pictures (Port_ModImages.c), the reflections (Port_Reflect.c), the skins' (Port_Skins.c) */
 u32 m_curTexture;
 
 

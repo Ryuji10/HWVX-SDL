@@ -5,6 +5,7 @@
 #include "jsonc.h"
 #include "Port_Mix.h"
 #include "xdl.h"
+#include "../game/include/Port_TexPack.h"
 #include <stdio.h>
 #include "mix_recipe_ultimate.h"    /* generated from recipes/ultimate.jsonc (CMakeLists.txt) */
 
@@ -831,12 +832,54 @@ typedef struct ArchiveScan {
     const char *ext;
 } ArchiveScan;
 
+/* The archive `file` (under its release's root, with its extension), if it isn't listed yet. */
+static void AddArchive(ArchiveScan *scan, const char *file) {
+    char *rel = SDL_strdup(file), *p;
+    int i;
+
+    if (rel == NULL) {
+        return;
+    }
+    rel[SDL_strlen(rel) - 4] = 0;
+    for (p = rel; *p; p++) {
+        if (*p == '/') {
+            *p = '\\';
+        }
+    }
+    /* once, whichever release spells or files it differently (the PC's
+     * import is flat): by its stem */
+    for (i = 0; i < scan->count; i++) {
+        int la, lb;
+        const char *a = Stem(scan->names[i], &la), *b = Stem(rel, &lb);
+
+        if (la == lb && SDL_strncasecmp(a, b, (size_t)la) == 0) {
+            break;
+        }
+    }
+    if (i == scan->count) {
+        if (scan->count == scan->cap) {
+            scan->cap = scan->cap ? scan->cap * 2 : 128;
+            scan->names = SDL_realloc(scan->names, (size_t)scan->cap * sizeof(char *));
+        }
+        scan->names[scan->count++] = rel;
+    } else {
+        SDL_free(rel);
+    }
+}
+
+static void AddDiscFile(const char *path, void *user) {
+    size_t n = SDL_strlen(path);
+
+    if (n > 4 && SDL_strcasecmp(path + n - 4, ".xgc") == 0) {
+        AddArchive(user, path);
+    }
+}
+
 static SDL_EnumerationResult SDLCALL ScanArchives(void *user, const char *dir, const char *name) {
     ArchiveScan *scan = user;
     char *path = NULL;
     SDL_PathInfo info;
     size_t n = SDL_strlen(name);
-    int i;
 
     if (name[0] == '.' || SDL_asprintf(&path, "%s%s", dir, name) < 0) {
         return SDL_ENUM_CONTINUE;
@@ -849,33 +892,7 @@ static SDL_EnumerationResult SDLCALL ScanArchives(void *user, const char *dir, c
             SDL_free(sub);
         }
     } else if (n > 4 && SDL_strcasecmp(name + n - 4, scan->ext) == 0 && SDL_strlen(path) > scan->rootLen) {
-        char *rel = SDL_strdup(path + scan->rootLen), *p;
-
-        rel[SDL_strlen(rel) - 4] = 0;
-        for (p = rel; *p; p++) {
-            if (*p == '/') {
-                *p = '\\';
-            }
-        }
-        /* once, whichever release spells or files it differently (the PC's
-         * import is flat): by its stem */
-        for (i = 0; i < scan->count; i++) {
-            int la, lb;
-            const char *a = Stem(scan->names[i], &la), *b = Stem(rel, &lb);
-
-            if (la == lb && SDL_strncasecmp(a, b, (size_t)la) == 0) {
-                break;
-            }
-        }
-        if (i == scan->count) {
-            if (scan->count == scan->cap) {
-                scan->cap = scan->cap ? scan->cap * 2 : 128;
-                scan->names = SDL_realloc(scan->names, (size_t)scan->cap * sizeof(char *));
-            }
-            scan->names[scan->count++] = rel;
-        } else {
-            SDL_free(rel);
-        }
+        AddArchive(scan, path + scan->rootLen);
     }
     SDL_free(path);
     return SDL_ENUM_CONTINUE;
@@ -915,6 +932,9 @@ void Port_MixArchives(void (*fn)(const char *name, void *user), void *user) {
         scan.ext = exts[rel];
         SDL_EnumerateDirectory(dir, ScanArchives, &scan);
         SDL_free(dir);
+    }
+    if (Disc_IsOpen() && Port_TexPackExporting()) {     /* any only the disc image has: nothing may be missed */
+        Disc_EachFile(AddDiscFile, &scan);
     }
     SDL_qsort(scan.names, (size_t)scan.count, sizeof(char *), CmpName);
     for (i = 0; i < scan.count; i++) {

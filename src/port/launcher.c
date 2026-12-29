@@ -106,7 +106,9 @@
 #include "bink.h"
 #include <mbedtls/build_info.h>
 #include "../game/include/Port_Convert.h"
+#include "../game/include/Port_ModelExport.h"
 #include "../game/include/Port_TexPack.h"
+#include "../game/include/Port_Skins.h"
 #include "../game/include/Port_Mods.h"
 
 #define VIEW_W 640
@@ -124,6 +126,7 @@ static const char *const s_names[SRC_COUNT] = { "GameCube", "PC", "PlayStation 2
 #define MIX_RECIPE "ultimate"
 #define SRC_MIX SRC_COUNT
 #define SRC_TEXTURES (SRC_COUNT + 1)    /* convSource: the textures of what Play starts, exported */
+#define SRC_MODELS (SRC_COUNT + 2)      /* its cars, as models */
 
 /* The pages, in tab order; the names are sources.cfg's "tab=" and
  * HWVX_LAUNCHER_TAB's. */
@@ -456,6 +459,9 @@ enum {
     ACT_TEXPACK,        /* the next texture pack (Port_TexPack.h) */
     ACT_TEX_EXPORT,     /* every texture to PNG files (--export-textures); again: stop */
     ACT_TEX_FOLDER,     /* the texture packs folder, in the system's file manager */
+    ACT_MODEL_EXPORT,   /* every car to a model file (--export-models); again: stop */
+    ACT_MODEL_FOLDER,   /* the models folder (Port_ModelExport.h) */
+    ACT_SKINS_FOLDER,   /* the vehicle skins' (Port_Skins.h), made with its README if it isn't there yet */
     ACT_EDITOR,         /* start the level editor (HWVX Editor) when it is installed beside the game, else its release page */
     ACT_PROTO_MODE      /* the prototype's import mode `source` (PORT_PROTO_*) */
 };
@@ -471,9 +477,9 @@ enum { CONV_NONE, CONV_OK, CONV_STALE, CONV_IMAGE /* a disc image: nothing to co
 enum {
     SET_DISPLAY, SET_RENDERER, SET_PCTEX, SET_DRAWDIST, SET_SPLITLOD, /* Display */
     SET_RESSCALE,                                           /* Display */
-    SET_STEREO, SET_MOVIES,                                 /* Audio */
+    SET_ENGINES, SET_STEREO, SET_MOVIES,                                 /* Audio */
     SET_MOUSESTEER, SET_ORBITCAM, SET_PROMPTS,              /* Controls */
-    SET_MAINMENU, SET_SUBSTEPS, SET_FALLFIX, SET_DISCORD,   /* Game */
+    SET_MAINMENU, SET_SUBSTEPS, SET_FALLFIX, SET_DISCORD, SET_COLLECT,  /* Game */
     SET_COUNT
 };
 
@@ -496,6 +502,8 @@ static const struct {
       "HWVX_SPLITSCREEN_LOD", { "Full detail", "GameCube's detail" } },
     { SEC_DISPLAY, "Resolution scale", "The window's size times this: below 1x for weak GPUs, above 1x smoother.",
       "HWVX_RESSCALE", { "0.5x", "0.75x", "1x", "1.5x", "2x" } },
+    { SEC_AUDIO, "Engine sounds", "New: a motor of its own for each car. Original: the game's short loops.",
+      "HWVX_ENGINESOUNDS", { "Original", "New" } },
     { SEC_AUDIO, "Stereo", "How far sounds pan; the PC's plays a sound at the side from one speaker.", "HWVX_PC_PAN",
       { "GameCube/PS2", "PC (wider)" } },
     { SEC_AUDIO, "Movies", "The intro and ending movies; off skips them, like the PC's option.", "HWVX_NO_MOVIE",
@@ -514,6 +522,8 @@ static const struct {
       "HWVX_FALLFIX", { "Off", "On" } },
     { SEC_GAME, "Discord status", "On your Discord profile: the mode, track and car you're playing.",
       "HWVX_DISCORD", { "Off", "On" } },
+    { SEC_GAME, "Place collectibles", "For making levels, in one-player: F5 kind, F6 put down, F7 take away.",
+      "HWVX_COLLECTEDIT", { "Off", "On" } },
 };
 
 /* The Renderer row's choices: Auto, then the renderers this machine can start
@@ -587,8 +597,10 @@ static int *SettingVar(int i) {
     case SET_SUBSTEPS: return &g_port.substepBudget;
     case SET_FALLFIX: return &g_port.fallFix;
     case SET_DISCORD: return &g_port.discord;
+    case SET_COLLECT: return &g_port.collectEdit;
     case SET_PROMPTS: return &g_port.prompts;
     case SET_DRAWDIST: return &g_port.drawDist;
+    case SET_ENGINES: return &g_port.engineSounds;
     case SET_STEREO: return &g_port.pcPan;
     case SET_RENDERER: return &s_rendRow;
     case SET_RESSCALE: return &g_port.resScale;
@@ -643,7 +655,8 @@ typedef struct Launcher {
     int convSource, convDone, convTotal;
     SDL_Time convStart;         /* when it started (the mixed game's: was its build made since?) */
     char convName[64], convLine[600], convError[200];
-    int exported;               /* SRC_TEXTURES: the pictures written */
+    int exported;               /* SRC_TEXTURES, SRC_MODELS: the files written */
+    int exportLeft;             /* ... and the textures that couldn't be (report.txt) */
     size_t convLineLen;
     /* the mixed game: its recipe looked at (Port_MixProbe), its cache's state */
     PortMixInfo mix;
@@ -969,14 +982,20 @@ static void LayoutPage(Launcher *l, int busy) {
         }
         {
             int exporting = l->converter != NULL && l->convSource == SRC_TEXTURES;
+            int models = l->converter != NULL && l->convSource == SRC_MODELS;
             float x = 24, y = MOD_ROW_Y(MODS_SHOWN) + 4;
             static char pack[40];       /* (a button keeps the pointer) */
 
-            SDL_snprintf(pack, sizeof(pack), "Textures: %.12s", Port_TexPacksName(Port_TexPacksChosen()));
+            SDL_snprintf(pack, sizeof(pack), "Textures: %.9s", Port_TexPacksName(Port_TexPacksChosen()));
             x += Add(l, x, y, "Install a mod...", ACT_MOD_INSTALL, -1, !busy)->r.w + 8;
             x += Add(l, x, y, pack, ACT_TEXPACK, -1, !busy && Port_TexPacksCount() > 1)->r.w + 8;
+            Add(l, x, y, "Skins folder", ACT_SKINS_FOLDER, -1, 1);
+            x = 24;
+            y += 26;
             x += Add(l, x, y, exporting ? "Stop" : "Export textures", ACT_TEX_EXPORT, -1, exporting || (!busy && CanPlay(l)))->r.w + 8;
-            Add(l, x, y, "Folder", ACT_TEX_FOLDER, -1, 1);
+            x += Add(l, x, y, "Textures folder", ACT_TEX_FOLDER, -1, 1)->r.w + 8;
+            x += Add(l, x, y, models ? "Stop" : "Export models", ACT_MODEL_EXPORT, -1, models || (!busy && CanPlay(l)))->r.w + 8;
+            Add(l, x, y, "Models folder", ACT_MODEL_FOLDER, -1, 1);
         }
         break;
     case TAB_SETTINGS:
@@ -1387,7 +1406,8 @@ static void DrawPage(Launcher *l) {
 
             SDL_snprintf(line, sizeof(line), "%s%s%s: %d%%  %d of %d packs  %s",
                          l->convSource == SRC_MIX ? "Building the mixed game" :
-                         l->convSource == SRC_TEXTURES ? "Exporting the textures" : "Converting the ",
+                         l->convSource == SRC_TEXTURES ? "Exporting the textures" :
+                         l->convSource == SRC_MODELS ? "Exporting the models" : "Converting the ",
                          l->convSource >= SRC_MIX ? "" : s_names[l->convSource],
                          l->convSource >= SRC_MIX ? "" : " copy", pct, l->convDone, l->convTotal, l->convName);
             Fit(fit, sizeof(fit), line, 74);
@@ -1426,10 +1446,12 @@ static void DrawPage(Launcher *l) {
              "your own copy as the game loads it. Top loads first; changes apply next start.");
         if (Port_ModsCount() == 0) {
             Text(l, 24, MOD_ROW_Y(0) + 5, DIM, "No mods yet: install a .xmod package.");
-            Wrap(l, 24, MOD_ROW_Y(2), MOD_ROW_Y(2) + 60, 74, 0, GREY,
+            Wrap(l, 24, MOD_ROW_Y(2), MOD_ROW_Y(2) + 100, 74, 0, GREY,
                  "Texture packs are folders of PNG pictures drawn instead of the game's textures. "
-                 "Export writes the game's own to start from, with a README on how to make a pack; "
-                 "Folder opens where they are.");
+                 "Export textures writes the game's own to start from, with a README on how to make a pack. "
+                 "Skins are other paint for a car, picked on the vehicle select. "
+                 "Export models writes every car for Blender, with a script there that makes new menu icons. "
+                 "Each folder has a README.");
         }
         for (i = 0; i < Port_ModsCount() && i < MODS_SHOWN; i++) {
             const PortModInfo *m = Port_ModsInfo(i);
@@ -1450,7 +1472,7 @@ static void DrawPage(Launcher *l) {
         }
         for (i = 0; i < Port_ModsReportCount() && i < 3; i++) {
             SDL_snprintf(line, sizeof(line), "%.76s", Port_ModsReportLine(i));
-            Text(l, 24, MOD_ROW_Y(MODS_SHOWN) + 32 + i * 12.0f, 255, 190, 120, line);
+            Text(l, 24, MOD_ROW_Y(MODS_SHOWN) + 58 + i * 12.0f, 255, 190, 120, line);
         }
         break;
     case TAB_SETTINGS:
@@ -1819,9 +1841,9 @@ static void StartConvert(Launcher *l, int src) {
             SDL_snprintf(l->status, sizeof(l->status), "Can't build the mixed game.");
             return;
         }
-    } else if (src == SRC_TEXTURES) {
+    } else if (src == SRC_TEXTURES || src == SRC_MODELS) {
         args[0] = g_port.program;
-        args[1] = "--export-textures";
+        args[1] = src == SRC_MODELS ? "--export-models" : "--export-textures";
         args[2] = PlayingMix(l) ? "--mix" : "--data";
         args[3] = PlayingMix(l) ? MIX_RECIPE : l->src.path[l->src.play];
         args[4] = NULL;
@@ -1867,8 +1889,11 @@ static void StartConvert(Launcher *l, int src) {
     } else if (src == SRC_MIX) {
         SDL_snprintf(l->status, sizeof(l->status), "Building the mixed game...");
     } else if (src == SRC_TEXTURES) {
-        l->exported = 0;
+        l->exported = l->exportLeft = 0;
         SDL_snprintf(l->status, sizeof(l->status), "Exporting the textures...");
+    } else if (src == SRC_MODELS) {
+        l->exported = 0;
+        SDL_snprintf(l->status, sizeof(l->status), "Exporting the models...");
     } else {
         SDL_snprintf(l->status, sizeof(l->status), "Converting the %s copy...", s_names[src]);
     }
@@ -1889,6 +1914,8 @@ static void ConvertLine(Launcher *l, const char *line) {
             SDL_snprintf(l->status, sizeof(l->status), "Exporting the textures: %d%%  %s",
                          total > 0 ? done * 100 / total : 0, l->convName);
         }
+    } else if (SDL_sscanf(line, "@report %d textures, %d", &done, &total) == 2) {
+        l->exportLeft = total;
     } else if (SDL_sscanf(line, "@exported %d", &done) == 1) {
         l->exported = done;
     } else if (SDL_strncmp(line, "@error ", 7) == 0) {
@@ -1965,12 +1992,24 @@ static void PollConvert(Launcher *l, int cancel) {
         EndMixBuild(l, cancel, code);
         return;
     }
+    if (l->convSource == SRC_MODELS) {
+        if (cancel) {
+            SDL_snprintf(l->status, sizeof(l->status), "Export stopped: the models so far are there.");
+        } else if (code == 0 && l->exported > 0) {
+            SDL_snprintf(l->status, sizeof(l->status), "Exported %d models. Models folder opens them: see README there.", l->exported);
+        } else {
+            SDL_snprintf(l->status, sizeof(l->status), "Not exported: %.90s", l->convError[0] ? l->convError : "it stopped early.");
+        }
+        return;
+    }
     if (l->convSource == SRC_TEXTURES) {
         Port_TexPacksScan();        /* the starter pack it made */
         if (cancel) {
             SDL_snprintf(l->status, sizeof(l->status), "Export stopped: the pictures so far are there.");
+        } else if (code == 0 && l->exported > 0 && l->exportLeft > 0) {
+            SDL_snprintf(l->status, sizeof(l->status), "Exported %d textures; %d left out: see report.txt in the folder.", l->exported, l->exportLeft);
         } else if (code == 0 && l->exported > 0) {
-            SDL_snprintf(l->status, sizeof(l->status), "Exported %d textures. Folder opens them: see README in My Pack.", l->exported);
+            SDL_snprintf(l->status, sizeof(l->status), "Exported %d textures. Textures folder opens them: see README in My Pack.", l->exported);
         } else {
             SDL_snprintf(l->status, sizeof(l->status), "Not exported: %.90s", l->convError[0] ? l->convError : "it stopped early.");
         }
@@ -2403,8 +2442,20 @@ static int Activate(Launcher *l, const Button *b) {
             StartConvert(l, SRC_TEXTURES);
         }
         return 0;
-    case ACT_TEX_FOLDER: {
-        char *dir = Port_TexPacksDir(), *url = NULL;
+    case ACT_MODEL_EXPORT:
+        if (l->converter != NULL) {
+            if (l->convSource == SRC_MODELS) {
+                PollConvert(l, 1);
+            }
+        } else {
+            StartConvert(l, SRC_MODELS);
+        }
+        return 0;
+    case ACT_TEX_FOLDER:
+    case ACT_MODEL_FOLDER:
+    case ACT_SKINS_FOLDER: {
+        char *dir = b->act == ACT_SKINS_FOLDER ? Port_SkinsDir(0) : b->act == ACT_MODEL_FOLDER ? Port_ModelsDir() :
+                    Port_TexPacksDir(), *url = NULL;
 
         if (dir != NULL) {
             char *p;

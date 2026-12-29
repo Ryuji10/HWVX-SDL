@@ -1,0 +1,5 @@
+{
+ "Jet Threat 3.0": {"idle": 4500, "red": 14500, "blades": [9, 14, 23], "whine": 0.3, "smear": 0.75, "smearhi": 300, "roar": [110, 3000], "fall": 1.35, "hot": 0.45, "scream": 0.3, "twin": 1.013, "db": -1.5},
+ "Power Rocket": {"idle": 3000, "red": 9000, "blades": [11], "whine": 0.1, "smear": 0.9, "smearhi": 380, "roar": [48, 1500], "fall": 1.15, "hot": 0.95, "scream": 0.25, "twin": 0, "db": -1},
+ "Shadow Jet": {"idle": 5000, "red": 17000, "blades": [11, 17], "whine": 0.44, "smear": 0.65, "smearhi": 220, "roar": [170, 3600], "fall": 1.4, "hot": 0.12, "scream": 0.45, "twin": 0, "db": -1}
+}

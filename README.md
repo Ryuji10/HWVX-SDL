@@ -177,6 +177,81 @@ so that one file changes them all. The files are read on threads of their own
 the drawing changes, so online play is not affected. `HWVX_TEXTUREPACK=NAME` chooses one
 for a run; `HWVX_TEXPACK_SYNC=1` waits for each file (tests).
 
+Car models (`src/game/Port_ModelExport.c`): the Mods page's Export models (`hwvx
+--export-models` with `--data PATH` or `--mix RECIPE`) writes every car of the game that
+Play starts, the prototype's among them and once more in each of its skins, as a `.glb`
+file (binary glTF, its textures inside, the chosen texture pack's where it has them) into `models/` in the save folder
+(`HWVX_MODELS_DIR` elsewhere), for Blender or any other 3D program. The parts are named
+and placed as in the game at rest; the damaged versions and the farther levels of detail
+are left out. Beside them is `Make Icons.py` (`assets/blender/make_icons.py`, built into
+the game), a script for Blender 3.6 or newer: it lines a car up as the vehicle select's
+pictures have it, with a camera and lights to change, and renders the picture to where
+the game looks for it, a texture pack or the skin's own icon. `cars.json` lists each file
+and that place, and the README there has the steps.
+
+Engine sounds (`src/port/enginesnd.c`, `src/game/Port_CarEngine.c`): the game gives a car two
+short loops, its engine and its idle, and plays the idle at up to three and a half times its
+pitch. The port has a motor of its own for each of the 36 cars (`assets/engines`, built into
+the program; `tools/engines` makes them): recordings at seven engine speeds, throttle open
+and shut, blended by the car's revs and the pedal and read by one crank angle, so that they
+don't beat, don't repeat audibly and are never played far from their own pitch. The revs are
+the game's, gears included, through a flywheel; the throttle shuts for a moment in a gear
+change; held on the start line, the engine revs. Turbo cars whistle and let off pressure, and
+some pop in the exhaust when the driver lifts. The three jet cars have a turbine over their
+motor, which spools up behind the pedal, runs on through the gear changes and is loudest on the
+turbo. Where a car is heard, how loud and at what
+shift in pitch as it goes past stays the game's. Engine sounds on the launcher's Settings >
+Audio page (`enginesounds=new|original` in `graphics.cfg`, `HWVX_ENGINESOUNDS=1` or `=0` for
+one run) goes back to the game's loops, which a mod's own cars always have.
+
+Your own recordings: a folder `engines/<Car>/` in the save folder (or in `extras/` where the
+program is) replaces that car's, with files named `idle 900.wav`, `on 3000.wav`, `off
+3000.wav`: `on` with the throttle open, `off` with it shut, the number the engine speed they
+were recorded at, `.wav` or `.ogg`, each cut to loop. As few as one will do; three or more
+speeds from idle to the red line, 1.3 to 1.5 times apart, sound best. `jet 9000.wav` is a
+turbine's: without any of the others it runs over the car's own motor.
+
+Hidden pickups and locked skins (`src/game/Port_Collect.c`): the item archive has gears and
+keys in five colors each (gold, silver, blue, green, red), most of them unused by the game's
+levels. `collectibles.jsonc` puts them where it likes and says which skins stay locked until
+they are found:
+
+```jsonc
+{
+  "format_version": 1,
+  "pickups": {
+    "silver-key-1": {"level": "Challenge 4", "item": "silver key", "pos": [4875, 1, -569]},
+    "gold-gear-1": {"level": "Crankshaft Bay", "item": "gold gear", "pos": [1840, 427, -4690]}
+  },
+  "skins": {
+    "MS-T Suzuka/Techno": {"find": "silver-key-1"},
+    "Twin Mill 2/Gold": {"find": "gold gear", "count": 10},
+    "Jaded/Night": {"find": "gold gear", "count": 5, "level": "Crankshaft Bay", "hint": "Search the bay"}
+  }
+}
+```
+
+A level is named as the game's menus have it ("Mission 3", "Challenge 4", "Desert Race",
+"Turbine City", "Monument City") or, for a mod's track, by that track's name. `find` is one
+pickup's name, or a kind and how many (`level`: only there). On the vehicle select a locked
+skin shows its name and how it is opened (`hint` replaces that line), and the car keeps the
+skin it wears. A skin in no rule is never locked, one whose pickups don't exist isn't
+either, and a `count` higher than there are asks for all of them. The pickups are in
+one-player levels only, not online, for the player's car only, and no part of a mission's
+goals. What was found is kept for each save in `collected.jsonc` in the save folder and
+saved at once, as other unlocks are; the game's cheat for all cars (`HWVX_CHEATS=1`) opens
+every skin.
+
+Without a list nothing is placed or locked, and none comes with the port. The player's own
+`collectibles.jsonc` in the save folder is used first, else `extras/collectibles.jsonc`
+where the program is (`HWVX_COLLECTIBLES=FILE` and `HWVX_EXTRAS_DIR=DIR` name others).
+`extras/skins/` holds skins shipped with the program, laid out as the player's own `skins/`
+folder, whose skins win over a shipped one of the same name. To place pickups, turn on Place
+collectibles on the launcher's Settings > Game page (`collectedit=on`, `HWVX_COLLECTEDIT=1`)
+and play a one-player level: F5 picks the kind, F6 puts one where the car is, F7 takes the
+nearest away. The list in the save folder is written each time. While it is on every pickup
+of the level shows, picking one up says its name, and nothing counts as found.
+
 The menus match across the three releases' data: every main menu has One Player,
 Multi-Player, Load Game, Save Game, Options, Extras and a way out with a confirm
 screen - "Quit Game" (the game's own Confirm Quit screen) on GameCube and PS2 data,
@@ -820,6 +895,10 @@ Debugging aids:
   `ps2beta=`). `src/game/Port_Proto.c`; `tools/proto_race.sh` races with it.
   `HWVX_PROTO_DEBUGHUD=1` (`proto_debughud=1` in sources.cfg): a prototype
   car's HUD keeps the prototype's x/y/z position readout (blank by default).
+  Its own three cars are finished with parts of the release's (nitrous trails,
+  sounds and flames, cameras, stunt scores, lights, HUD, shadow:
+  `src/game/Port_ProtoCars.c`, `docs-pending/beta-cars-finished.md`);
+  `HWVX_PROTO_UNFINISHED=1` (`proto_unfinished=1`) leaves them as they were.
 - `HWVX_IDS_LOCK=<file>`: the content registry's ids.lock (default: `ids.lock`
   in the preferences folder), JSONC: per kind (`cars`, `tracks`, `items`) a
   `uid://` id each with its `number`, `alias` (`base://HW_Cars/car_3`, the

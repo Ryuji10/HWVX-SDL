@@ -27,7 +27,10 @@
 #include "Port_Content.h"
 #include "Port_Mix.h"
 #include "Port_TexPack.h"
+#include "Port_Skins.h"
+#include "Port_Proto.h"
 #include "gx_texrep.h"
+#include "gx_skin.h"
 
 int GX_PortDecodeTexObj(const GXTexObj *obj, int level, u8 *rgba);   /* gx_tex.c */
 void *Gfx_PortTextureImage(u16 id);                                  /* Gfx_TextureHandler.c */
@@ -89,6 +92,71 @@ static void TexName(char *out, size_t size, const char *archive, const PortMixPa
 
 static int ReleaseOf(const DataPack *pack) {
     return pack->portProto ? PORT_MIX_PROTO : pack->portFormat < PORT_DATA_COUNT ? pack->portFormat : PORT_DATA_GC;
+}
+
+/* What a pack's textures are called. A pack of the prototype (its cars, worlds and what they share)
+ * goes by its own archive and number there, whatever number the game has it under, which is this
+ * player's (ids.lock): "HW_Cars_beta/car_1". */
+typedef struct Names {
+    const char *archive;
+    const PortMixPairPack *pp;
+    u32 type, id, betaId;
+    int rel;
+    char beta[64];              /* "": not the prototype's */
+} Names;
+
+static void NamesOf(Names *n, const DataPack *pack, const char *name, u32 type, u32 id) {
+    n->type = type;
+    n->id = id;
+    n->pp = PairPack(name, type, id, &n->archive);
+    n->rel = ReleaseOf(pack);
+    n->beta[0] = 0;
+    n->betaId = id;
+    if (pack->portProto) {
+        const char *source, *c;
+
+        n->betaId = Port_ContentPackSource(name, type, id, &source);
+        for (c = source; *c; c++) {
+            if (*c == '/' || *c == '\\' || *c == PORT_PROTO_PREFIX) {
+                source = c + 1;
+            }
+        }
+        SDL_snprintf(n->beta, sizeof(n->beta), "%s_beta", source);
+    }
+}
+
+static void NameOf(const Names *n, char *out, size_t size, u32 index) {
+    TexName(out, size, n->beta[0] ? n->beta : n->archive, n->beta[0] ? NULL : n->pp, n->type, n->beta[0] ? n->betaId : n->id,
+            n->beta[0] ? PORT_DATA_GC : n->rel, index);
+}
+
+/* A prototype pack in a release's place (proto=replace): the release's texture this is a version of, too. */
+static int NameInPlace(const Names *n, char *out, size_t size, u32 index) {
+    if (!n->beta[0] || n->pp == NULL) {
+        return 0;
+    }
+    TexName(out, size, n->archive, n->pp, n->type, n->id, n->rel, index);
+    return 1;
+}
+
+void Port_TexPackTextureName(const void *dataPack, const char *name, unsigned type, unsigned id, unsigned index, char *out,
+                             size_t size) {
+    Names n;
+
+    NamesOf(&n, dataPack, name, type, id);
+    NameOf(&n, out, size, index);
+}
+
+/* The vehicle select's pictures: the release's cars, then the prototype's (Port_Proto.c THUMB_FIRST). */
+#define RETAIL_CARS 33
+static const struct {
+    const char *pack;
+    int first, car, count;
+} s_icons[] = { { "HW_IPack/interface_3/", 25, 0, RETAIL_CARS }, { "HW_IPack_beta/interface_3/", 19, RETAIL_CARS, 36 } };
+
+void Port_TexPackIconName(int proto, unsigned car, char *out, size_t size) {
+    proto = proto != 0;
+    SDL_snprintf(out, size, "%s%u", s_icons[proto].pack, (unsigned)s_icons[proto].first + car);
 }
 
 /* ---- the packs ---------------------------------------------------------------- */
@@ -309,28 +377,29 @@ static int FileFor(const char *name) {
 
 void Port_TexPackLoaded(void *dataPack, const char *name, unsigned type, unsigned id) {
     DataPack *pack = dataPack;
-    const PortMixPairPack *pp;
-    const char *archive;
     const u16 *ids;
+    Names n;
     u32 i;
-    int rel;
+    int car = type == 0 && Port_SkinsHas((int)id) ? (int)id : -1;
 
-    if (pack == NULL || name == NULL || s_files.count == 0 || (ids = GETP(pack->textureIDs)) == NULL) {
+    if (pack == NULL || name == NULL || (s_files.count == 0 && car < 0) || (ids = GETP(pack->textureIDs)) == NULL) {
         return;
     }
     if (type == 0 && id >= Port_ContentRetailCount(PORT_CONTENT_CAR) && id < Port_ContentCount(PORT_CONTENT_CAR) &&
         !pack->portProto && Port_ContentDataOf(PORT_CONTENT_CAR, id) >= 0) {
         id = (unsigned)Port_ContentDataOf(PORT_CONTENT_CAR, id);    /* a mod's car: the one it is made from */
     }
-    pp = PairPack(name, type, id, &archive);
-    rel = ReleaseOf(pack);
+    NamesOf(&n, pack, name, type, id);
     for (i = 0; i < pack->numTextures; i++) {
-        char tex[256];
-        int file;
+        char tex[256], place[256];
+        int file, inPlace = NameInPlace(&n, place, sizeof(place), i);
 
-        TexName(tex, sizeof(tex), archive, pp, type, id, rel, i);
-        if ((file = FileFor(tex)) >= 0) {
+        NameOf(&n, tex, sizeof(tex), i);
+        if ((file = FileFor(tex)) >= 0 || (inPlace && (file = FileFor(place)) >= 0)) {
             GX_TexRepSet(Gfx_PortTextureImage(ids[i]), file, pack);
+        }
+        if (car >= 0) {         /* and what each of its skins has for it */
+            Port_SkinsTexture(car, SDL_strrchr(inPlace ? place : tex, '/') + 1, Gfx_PortTextureImage(ids[i]), pack);
         }
     }
 }
@@ -360,13 +429,14 @@ void Port_TexPackReleased(void *dataPack) {
     if (g_gxTexReps != 0) {
         GX_TexRepClear(dataPack);
     }
+    GX_SkinClear(dataPack);
 }
 
 /* The chosen pack's files, over the data packs loaded so far. */
 static void Apply(void) {
-    const char **paths;
+    const char **paths, **skins;
     u32 type;
-    int i;
+    int i, numSkins;
 
     Empty(&s_files);
     Empty(&s_same);
@@ -394,15 +464,18 @@ static void Apply(void) {
         }
         Port_Log("texture pack: %s: %d files", s_packs.e[s_chosen].name, s_files.count);
     }
-    paths = SDL_malloc((size_t)(s_files.count + 1) * sizeof(*paths));
-    for (i = 0; paths != NULL && i < s_files.count; i++) {
-        paths[i] = s_files.e[i].value;
+    numSkins = Port_SkinsFiles(&skins, s_files.count);     /* the skins' pictures, after the pack's */
+    paths = SDL_malloc((size_t)(s_files.count + numSkins + 1) * sizeof(*paths));
+    for (i = 0; paths != NULL && i < s_files.count + numSkins; i++) {
+        paths[i] = i < s_files.count ? s_files.e[i].value : skins[i - s_files.count];
     }
-    GX_TexRepFiles(paths, paths != NULL ? s_files.count : 0);
+    GX_TexRepFiles(paths, paths != NULL ? s_files.count + numSkins : 0);
     SDL_free(paths);
-    for (type = 0; type < 11 && s_files.count > 0; type++) {
+    GX_SkinClear(NULL);         /* the numbers of its pictures have moved */
+    for (type = 0; type < 11 && (type == 0 || s_files.count > 0); type++) {
         LoadedOf(type);
     }
+    Port_ProtoThumbsLoaded();
 }
 
 void Port_TexPacksChoose(int i) {
@@ -422,10 +495,16 @@ void Port_TexPackInit(void) {
     }
     s_inited = 1;
     Port_TexPacksScan();
-    if (s_chosen >= 0) {
-        Apply();
-    } else if (*Wanted() != 0) {
+    Port_SkinsInit();
+    Apply();
+    if (s_chosen < 0 && *Wanted() != 0) {
         Port_Log("texture pack: there is no \"%s\" in the texture packs folder", Wanted());
+    }
+}
+
+void Port_TexPacksReload(void) {
+    if (s_inited) {
+        Apply();
     }
 }
 
@@ -438,7 +517,7 @@ typedef struct Seen {
 } Seen;
 
 static struct {
-    int on, files, failed;
+    int on, files, failed, skipped;
     char *dir;                  /* its folder, with a slash */
     SDL_IOStream *same;
     Seen *seen;                 /* open addressing, a power of two */
@@ -569,19 +648,85 @@ static int SavePicture(const char *path, const u8 *rgba, int w, int h) {
 #endif
 }
 
+/* The cars' pictures on the vehicle select, for the README: where each was exported. */
+static char *s_menuPicture[RETAIL_CARS + 36];
+
+static void NoteMenuPicture(const char *key, const char *exported) {
+    u32 i;
+
+    for (i = 0; i < SDL_arraysize(s_icons); i++) {
+        size_t n = SDL_strlen(s_icons[i].pack);
+        int car = SDL_strncasecmp(key, s_icons[i].pack, n) == 0 && key[n] >= '0' && key[n] <= '9' ? SDL_atoi(key + n) - s_icons[i].first : -1;
+
+        if (car >= 0 && car < s_icons[i].count) {
+            SDL_free(s_menuPicture[s_icons[i].car + car]);
+            s_menuPicture[s_icons[i].car + car] = SDL_strdup(exported);
+        }
+    }
+}
+
+/* The report's line of an archive: what became of its textures. */
+typedef struct Tally {
+    char archive[64];
+    int packs, textures, pictures, copies, skipped;
+} Tally;
+static Tally *s_tally;
+static int s_numTally;
+static char *s_problems;        /* lines */
+
+static Tally *TallyOf(const char *archive) {
+    Tally *t;
+    int i;
+
+    for (i = 0; i < s_numTally; i++) {
+        if (SDL_strcasecmp(s_tally[i].archive, archive) == 0) {
+            return &s_tally[i];
+        }
+    }
+    if ((t = SDL_realloc(s_tally, (size_t)(s_numTally + 1) * sizeof(*t))) == NULL) {
+        static Tally none;
+
+        return &none;
+    }
+    s_tally = t;
+    t += s_numTally++;
+    SDL_zerop(t);
+    SDL_strlcpy(t->archive, archive, sizeof(t->archive));
+    return t;
+}
+
+static void Problem(const char *what, const char *why) {
+    char *more = NULL;
+
+    SDL_asprintf(&more, "%s  %s: %s\r\n", s_problems != NULL ? s_problems : "", what, why);
+    if (more != NULL) {
+        SDL_free(s_problems);
+        s_problems = more;
+    }
+    Port_Log("export: %s: %s", what, why);
+    s_exp.skipped++;
+}
+
+void Port_TexPackExportFailed(const char *name, unsigned type, unsigned id) {
+    char what[96];
+
+    SDL_snprintf(what, sizeof(what), "%s, pack %u of type %u", name, id, type);
+    Problem(what, "this pack did not load");
+}
+
 void Port_TexPackExport(void *dataPack, const char *name, unsigned type, unsigned id) {
     DataPack *pack = dataPack;
-    const PortMixPairPack *pp;
-    const char *archive;
-    int rel;
+    Names n;
+    Tally *tally;
     u32 i;
     u8 *tex;
 
-    if (!s_exp.on || s_exp.same == NULL || pack == NULL || pack->numTextures == 0) {
+    if (!s_exp.on || s_exp.same == NULL || pack == NULL) {
         return;
     }
-    pp = PairPack(name, type, id, &archive);
-    rel = ReleaseOf(pack);
+    NamesOf(&n, pack, name, type, id);
+    tally = TallyOf(n.beta[0] ? n.beta : n.archive);
+    tally->packs++;
     tex = PTR(pack->textureData);
     for (i = 0; i < pack->numTextures; i++) {   /* as DataPack_RefreshTextures steps */
         u16 slot = Gfx_LoadTexture_RAM(&tex);
@@ -593,7 +738,11 @@ void Port_TexPackExport(void *dataPack, const char *name, unsigned type, unsigne
         if ((HND(tex) & 0x1F) && pack->portFormat != PORT_DATA_PC && pack->portFormat != PORT_DATA_PS2) {
             tex += 0x20 - (HND(tex) & 0x1F);
         }
-        TexName(key, sizeof(key), archive, pp, type, id, rel, i);
+        NameOf(&n, key, sizeof(key), i);
+        tally->textures++;
+        if (Seen_Find(HashOf((const u8 *)key, SDL_strlen(key)), 0, key) != NULL) {     /* (0: a name, not a picture) */
+            Problem(key, "two textures go by this name");
+        }
         if (rgba != NULL && GX_PortDecodeTexObj(obj, 0, rgba)) {
             size_t bytes = (size_t)w * h * 4;
             const char *first = Seen_Find(HashOf(rgba, bytes), (u32)w << 16 | (u32)h, key);
@@ -602,17 +751,27 @@ void Port_TexPackExport(void *dataPack, const char *name, unsigned type, unsigne
                 if (SDL_strcasecmp(first, key) != 0) {
                     SDL_IOprintf(s_exp.same, "%s = %s\n", key, first);
                 }
+                tally->copies++;
+                NoteMenuPicture(key, first);
             } else if (SDL_asprintf(&path, "%s%s.png", s_exp.dir, key) >= 0) {
                 MakeFolders(path);
                 if (SavePicture(path, rgba, w, h)) {
                     s_exp.files++;
+                    tally->pictures++;
+                    NoteMenuPicture(key, key);
                 } else {
                     s_exp.failed++;
                     SDL_strlcpy(s_exp.error, SDL_GetError(), sizeof(s_exp.error));
                 }
+                SDL_free(path);
             }
+        } else {
+            char why[96];
+
+            SDL_snprintf(why, sizeof(why), "%d x %d, format 0x%X, can't be read", w, h, (unsigned)obj->dummy[2]);
+            Problem(key, why);
+            tally->skipped++;
         }
-        SDL_free(path);
         SDL_free(rgba);
         Gfx_UnLoadTexture(slot);
     }
@@ -653,29 +812,78 @@ static const char s_help[] =
     "- Rename this folder to name your pack (the game's menu has room for 9 letters).\r\n"
     "  To share it, send the whole folder.\r\n";
 
+/* report.txt: that all there is was exported, by archive, or what wasn't. */
+static void WriteReport(void) {
+    SDL_IOStream *f;
+    char *path = NULL;
+    Tally sum;
+    int i;
+
+    SDL_asprintf(&path, "%sreport.txt", s_exp.dir);
+    f = path != NULL ? SDL_IOFromFile(path, "wb") : NULL;
+    SDL_free(path);
+    if (f == NULL) {
+        return;
+    }
+    SDL_zero(sum);
+    for (i = 0; i < s_numTally; i++) {
+        sum.packs += s_tally[i].packs;
+        sum.textures += s_tally[i].textures;
+        sum.pictures += s_tally[i].pictures;
+        sum.copies += s_tally[i].copies;
+    }
+    SDL_IOprintf(f, "What was exported, by the game's files. A copy is a texture that is the same as one exported\r\n"
+                    "before it: same.txt says which. _beta: the PS2 prototype's (the launcher, Games).\r\n\r\n"
+                    "%-20s %6s %9s %9s %7s\r\n", "file", "packs", "textures", "pictures", "copies");
+    for (i = 0; i < s_numTally; i++) {
+        SDL_IOprintf(f, "%-20s %6d %9d %9d %7d\r\n", s_tally[i].archive, s_tally[i].packs, s_tally[i].textures,
+                     s_tally[i].pictures, s_tally[i].copies);
+    }
+    SDL_IOprintf(f, "%-20s %6d %9d %9d %7d\r\n\r\n", "in all", sum.packs, sum.textures, sum.pictures, sum.copies);
+    if (s_problems == NULL && sum.pictures + sum.copies == sum.textures) {
+        SDL_IOprintf(f, "Nothing was left out.\r\n");
+    } else {
+        SDL_IOprintf(f, "LEFT OUT (%d):\r\n%s", s_exp.skipped, s_problems != NULL ? s_problems : "");
+    }
+    SDL_CloseIO(f);
+    printf("@report %d textures, %d left out\n", sum.textures, s_exp.skipped);
+}
+
 int Port_TexPackExportEnd(void) {
     char *path = NULL, *dir = Port_TexPacksDir(), *from = NULL, *text = NULL, *cars = NULL;
     SDL_PathInfo info;
-    u32 i;
+    u32 i, betas = 0;
 
     SDL_CloseIO(s_exp.same);
     s_exp.same = NULL;
+    WriteReport();
     if (s_exp.failed > 0) {
         printf("@error %d pictures could not be written: %s\n", s_exp.failed, s_exp.error);
         fflush(stdout);
         return -1;
     }
-    SDL_asprintf(&cars, "The game's own textures, as exported. Work on copies: see README.txt in %s.\r\n\r\n"
-                        "The cars, in HW_Cars:\r\n", PORT_TEXPACK_STARTER);
-    for (i = 0; cars != NULL && i < SDL_arraysize(s_cars) + SDL_arraysize(s_gadgets); i++) {
-        u32 g = i - (u32)SDL_arraysize(s_cars);
+    SDL_asprintf(&cars, "The game's own textures, as exported. Work on copies: see README.txt in %s, or in the skins\r\n"
+                        "folder for skins. report.txt says whether anything was left out.\r\n\r\n"
+                        "The cars, in HW_Cars, and their pictures on the vehicle select:\r\n", PORT_TEXPACK_STARTER);
+    for (i = 0; cars != NULL; i++) {
+        u32 beta = i - (u32)SDL_arraysize(s_cars), g = beta - 36;
+        const char *name;
         char *more = NULL;
+        int in = 1;
 
         if (i < SDL_arraysize(s_cars)) {
-            SDL_asprintf(&more, "%s  car_%u  %s\r\n", cars, (unsigned)i, s_cars[i]);
+            SDL_asprintf(&more, "%s  car_%-3u %-20s %s%s\r\n", cars, (unsigned)i, s_cars[i], s_menuPicture[i] != NULL ? s_menuPicture[i] : "",
+                         s_menuPicture[i] != NULL ? ".png" : "");
+        } else if ((name = Port_ProtoCarName(beta, &in)) != NULL) {
+            if (!in) {
+                continue;
+            }
+            SDL_asprintf(&more, "%s%s  car_%-3u %-20s %s%s\r\n", cars, betas++ == 0 ? "\r\nThe beta cars, in HW_Cars_beta:\r\n" : "",
+                         (unsigned)beta, name, s_menuPicture[i] != NULL ? s_menuPicture[i] : "", s_menuPicture[i] != NULL ? ".png" : "");
+        } else if (g < SDL_arraysize(s_gadgets)) {
+            SDL_asprintf(&more, "%s%s  item_%-2u %s\r\n", cars, g == 0 ? "\r\nThe gadgets, in HW_Items:\r\n" : "", (unsigned)g, s_gadgets[g]);
         } else {
-            SDL_asprintf(&more, "%s%s  item_%u  %s\r\n", cars, g == 0 ? "\r\nThe gadgets, in HW_Items:\r\n" : "", (unsigned)g,
-                         s_gadgets[g]);
+            break;
         }
         SDL_free(cars);
         cars = more;

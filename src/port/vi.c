@@ -1,5 +1,6 @@
 /* VI (video interface): frame presentation, pacing and the SDL event pump. */
 #include "port_internal.h"
+#include "../game/include/Port_Collect.h"
 
 static void (*s_postRetrace)(u32);
 static u32 s_retraceCount;
@@ -39,6 +40,9 @@ void Port_PumpEvents(void) {
             }
             if (ev.key.key == SDLK_F9 && !ev.key.repeat) {
                 Port_PosHudMark();   /* the position readout's spots, to the log */
+            }
+            if (ev.key.key >= SDLK_F5 && ev.key.key <= SDLK_F7 && !ev.key.repeat && Port_CollectEditing()) {
+                Port_CollectKey((int)(ev.key.key - SDLK_F5));    /* hidden pickups: which, put, take away */
             }
             Pad_PortHandleEvent(&ev);
             break;

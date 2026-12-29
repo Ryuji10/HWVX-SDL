@@ -16,8 +16,10 @@
  *   turntable at the car picked, padlocks and unlock hints work as they do,
  *   and B (or the button again) puts the strip back where it was.
  *
+ * - Y puts the car in its next skin (Port_Skins.c), if it has any.
+ *
  * The two-player vehicle selects have no Info button and half the screen each,
- * so they get the jump and the faster repeat only.
+ * so they get the jump, the faster repeat and the skins only.
  *
  * How the strip is told apart: a constant variable of -1..1 (the way it is
  * sliding), and a selection record whose left/right steps change it together
@@ -30,6 +32,10 @@
 #include "Port_Content.h"
 #include "Port_Online.h"
 #include "Port_CarGrid.h"
+#include "Port_Skins.h"
+#include "CarA.h"
+
+extern VehicleInterfaceData g_vehicleInterfaceData[4];
 
 #define NUM_IFACES 0x12
 #define JUMP 5                  /* entries per shoulder press; a third of a short strip */
@@ -40,7 +46,7 @@
 #define SETTLE 180              /* ms without a step before the car is loaded */
 #define PAGE_REPEAT 350         /* ms: a held shoulder button */
 
-enum { KEY_LEFT = 2, KEY_RIGHT = 3, KEY_UP = 4, KEY_DOWN = 5, KEY_B = 6, KEY_X = 7, KEY_A = 9, KEY_START = 0 };
+enum { KEY_LEFT = 2, KEY_RIGHT = 3, KEY_UP = 4, KEY_DOWN = 5, KEY_B = 6, KEY_X = 7, KEY_Y = 8, KEY_A = 9, KEY_START = 0 };
 
 /* ---- the strip ----------------------------------------------------------- */
 
@@ -379,6 +385,7 @@ typedef struct Parts {
     const IfaceStringList *names, *hints;
     s32 current;                /* the entry the strip is at */
     f32 frameW, frameH;         /* the frame's size, in pictures */
+    s32 player;
 } Parts;
 
 static int TestsVar(const IfaceObjectDef *d, u32 var, s32 value) {
@@ -428,6 +435,7 @@ static int FindParts(const Interface *iface, Parts *p) {
     u32 i;
 
     memset(p, 0, sizeof(*p));
+    p->player = iface->player;
     if (!FindStrip(iface, &p->s) || p->s.count > MAX_CELLS) {
         return 0;
     }
@@ -619,6 +627,49 @@ static void Close(Interface *iface) {
     s_grid.header = 0;
 }
 
+/* ---- the skins ----------------------------------------------------------- */
+
+static struct {
+    f32 age;                    /* ms since the last change */
+} s_skin[NUM_IFACES];
+
+/* The car a vehicle select is at, or -1: not one. */
+static int ShownCar(const Interface *iface, Parts *p) {
+    u32 i;
+
+    for (i = 0; i < 4; i++) {
+        if (g_vehicleInterfaceData[i].iface == iface->index && FindParts(iface, p)) {
+            return p->current;
+        }
+    }
+    return -1;
+}
+
+/* Y: the car's next skin (Port_Skins.c). */
+static void SkinInput(Interface *iface, f32 dt) {
+    Parts p;
+    int car;
+
+    if (iface->index >= NUM_IFACES) {
+        return;
+    }
+    s_skin[iface->index].age += dt;
+    if (GETP(iface->header)->id != 2) {
+        return;
+    }
+    car = ShownCar(iface, &p);
+    Port_SkinLeave(iface->player, car);     /* a locked skin come to is forgotten on moving on */
+    if (iface->state != 2 || car < 0 || Port_SkinCount(car) == 0 ||
+        GameSettings_GetCodeVariable(0xC9, iface->player) == 3 || !InterfaceManager_KeyPress(iface, iface->input, KEY_Y)) {
+        return;
+    }
+    Port_SkinNext(iface->player, car);
+    s_skin[iface->index].age = 0.0f;
+    if (GETP(GETP(iface->header)->moveSound) != NULL) {
+        SoundSequence_Play((SoundSeqInfo *)GETP(GETP(iface->header)->moveSound), NULL);
+    }
+}
+
 int Port_CarGridInput(Interface *iface, f32 dt) {
     static s16 cells[MAX_CELLS];
     Parts p;
@@ -628,6 +679,7 @@ int Port_CarGridInput(Interface *iface, f32 dt) {
     s8 up, down, left, right;
 
     if (!Port_CarGridOpen(iface)) {
+        SkinInput(iface, dt);
         if (GETP(iface->header)->id != 2 || iface->state != 2 || InfoEvent(GETP(iface->header)) == NULL ||
             GameSettings_GetCodeVariable(0xC9, iface->player) == 3 ||      /* chosen, waiting for the others */
             !InterfaceManager_KeyPress(iface, iface->input, KEY_X) || !FindParts(iface, &p)) {
@@ -732,6 +784,19 @@ int Port_CarGridHides(const Interface *iface, u32 i) {
     return 1;
 }
 
+u16 Port_CarGridPicture(const Interface *iface, const InterfaceObject *o) {
+    const IfaceObjectDef *d = GETP(o->def);
+    const IfaceImageDef *im = d != NULL && d->type == IFACE_DEF_IMAGE ? GETP(d->sub) : NULL;
+    const IfaceTexAnim *ta = im != NULL && im->type == 3 ? GETP(im->anim) : NULL;
+    Parts p;
+
+    if (GETP(iface->header)->id != 2 || ta == NULL || !ta->fromVar || o->texture == 0xFFFF || !FindParts(iface, &p) ||
+        GETP(ta->anim.keys) != GETP(p.pictures->anim.keys)) {
+        return o->texture;
+    }
+    return Port_SkinPicture(iface->player, Wrap(iface->vars[ta->var] - p.pictureShift, p.s.min, p.s.count), o->texture);
+}
+
 /* ---- drawing ------------------------------------------------------------- */
 
 static GXColor Grey(f32 level, f32 alpha) {
@@ -802,7 +867,7 @@ static void Cell(const Parts *p, s32 entry, f32 x, f32 y, f32 w, f32 light, f32 
 
     key = Wrap(key, min, n);
     key = key >= p->pictures->anim.numKeys ? p->pictures->anim.numKeys - 1 : key;
-    DrawQuad(x - pw / 2.0f, y - ph / 2.0f, pw, ph, GETP(p->pictures->anim.keys)[key], ImageBlend(p->picture),
+    DrawQuad(x - pw / 2.0f, y - ph / 2.0f, pw, ph, Port_SkinPicture(p->player, entry, GETP(p->pictures->anim.keys)[key]), ImageBlend(p->picture),
          Grey(locked ? light * 0.6f : light, alpha));
     if (locked) {   /* small, in the corner: the car is what the grid is for */
         DrawQuad(x - pw * 0.06f, y - ph * 0.16f, pw * 0.56f, ph * 0.66f, p->lock->texture, ImageBlend(p->lock), Grey(light, alpha));
@@ -960,6 +1025,68 @@ static void DrawPages(const Interface *iface) {
     Text(like, text, 620.0f, 172.0f, 0.5f, 1.0f, gold);
 }
 
+#define CAP_H 14.0f             /* a button's cap, and what is on it */
+#define CAP_TEXT 0.42f
+
+/* Under the car's name, if it has skins: Y's, and the one it wears. */
+static void DrawSkin(const Interface *iface) {
+    Parts p;
+    int car = iface->state == 2 && GETP(iface->header)->id == 2 ? ShownCar(iface, &p) : -1;
+    int half = InfoEvent(GETP(iface->header)) == NULL;     /* two players: half a screen, no room for all of it */
+    static const char label[] = "Skin: ";
+    GXColor gold = { 236, 178, 36, 255 }, cap = { 240, 240, 240, 255 }, ink = { 8, 8, 20, 255 };
+    GXColor red = { 255, 70, 50, 255 };
+    GXColor grey = { 150, 156, 176, 255 };
+    const char *name, *key, *error, *hint;
+    char wears[64];
+    f32 kw, lw, w, h, x, y, size = 0.5f, bump;
+
+    if (car < 0 || Port_SkinCount(car) == 0 || PaceOf(iface)->settling) {
+        return;
+    }
+    name = Port_SkinName(iface->player, car);
+    key = Port_PadYName(iface->input);
+    error = Port_SkinError(iface->player, car);
+    hint = Port_SkinHint(iface->player, car);
+    snprintf(wears, sizeof(wears), "%.24s%s%s", name != NULL ? name : "Original", error != NULL && !half ? ": " : "",
+             hint != NULL ? " (locked)" : error != NULL && !half ? error : "");
+    Gfx_FontManager_GetPrintRect((char *)key, p.name->fontId, &kw, &h, p.name->textSize.v.x);
+    Gfx_FontManager_GetPrintRect((char *)label, p.name->fontId, &lw, &h, p.name->textSize.v.x);
+    Gfx_FontManager_GetPrintRect(wears, p.name->fontId, &w, &h, p.name->textSize.v.x);
+    kw = kw * CAP_TEXT + 9.0f;
+    lw *= size;
+    x = p.name->pos.v.x - (kw + 7.0f + lw + w * size) * (0.5f + 0.5f * GETP(p.name->def)->anchorX);
+    y = p.name->pos.v.y + 24.0f;
+    if (half) {                 /* beside "Select Vehicle", in this player's half */
+        lw = 0.0f;
+        size = 0.42f;
+        x = 12.0f;
+        y -= 9.0f;
+    }
+    if (GETP(p.name->parent) != NULL) {
+        x += GETP(p.name->parent)->pos.v.x;
+        y += GETP(p.name->parent)->pos.v.y;
+    }
+    /* the button, as the prompts under the screen draw theirs: a key's cap */
+    DrawQuad(x + 1.5f, y - CAP_H / 2.0f, kw - 3.0f, CAP_H, 0xFFFF, 5, cap);
+    DrawQuad(x, y - CAP_H / 2.0f + 1.5f, 1.5f, CAP_H - 3.0f, 0xFFFF, 5, cap);
+    DrawQuad(x + kw - 1.5f, y - CAP_H / 2.0f + 1.5f, 1.5f, CAP_H - 3.0f, 0xFFFF, 5, cap);
+    Text(p.name, key, x + kw / 2.0f, y, CAP_TEXT, 0.5f, ink);
+    x += kw + 7.0f;
+    bump = s_skin[iface->index].age < 160.0f ? 1.18f - 0.18f * s_skin[iface->index].age / 160.0f : 1.0f;
+    if (!half) {
+        Text(p.name, label, x, y, size, 0.0f, gold);
+    }
+    Text(p.name, wears, x + lw, y, size * bump, 0.0f, error != NULL ? red : hint != NULL ? grey : Grey(1.0f, 1.0f));
+    /* how it is opened, under it; where the car itself is locked the game's own hint has that place */
+    if (hint != NULL && !half && (p.lock == NULL || GameSettings_GetCodeVariable(p.lockCode, (u32)car))) {
+        Gfx_FontManager_GetPrintRect((char *)hint, p.name->fontId, &w, &h, p.name->textSize.v.x);
+        x = p.name->pos.v.x - w * 0.42f * (0.5f + 0.5f * GETP(p.name->def)->anchorX);
+        x += GETP(p.name->parent) != NULL ? GETP(p.name->parent)->pos.v.x : 0.0f;
+        Text(p.name, hint, x, y + 17.0f, 0.42f, 0.0f, gold);
+    }
+}
+
 void Port_CarGridDraw(Interface *iface) {
     if (iface->hidden || GETP(iface->header) == NULL) {
         return;
@@ -969,5 +1096,6 @@ void Port_CarGridDraw(Interface *iface) {
     } else {
         DrawPages(iface);
         DrawStats(iface);
+        DrawSkin(iface);
     }
 }

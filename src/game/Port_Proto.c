@@ -35,7 +35,9 @@
  * camera mode 1, which the release dropped, becomes the default chase camera
  * (0) with a release car's values; damage as every release car has it (20
  * hits, 75%); the turntable height (viewOffset y 2); sound records of type 2
- * become 1. Its HUD template, stat bars and AI scripts are its own.
+ * become 1; its shadow is made from its hull. Its HUD template, stat bars and
+ * AI scripts are its own. The three only it has were never finished: what
+ * they lack beside the release's cars they get in Port_ProtoCars.c.
  *
  * Worlds (mode "added"): its 48 single-player and battle levels are
  * extra tracks (ids.lock "uid://ps2proto-track-<level>", s_tracks), each
@@ -54,6 +56,7 @@
 #include "Port_Swap.h"
 #include "Port_Proto.h"
 #include "Port_Content.h"
+#include "Port_TexPack.h"
 #include "jsonc.h"
 
 #define NUM_CARS 36
@@ -400,7 +403,7 @@ void Port_ProtoSyncLock(const char *path) {
 /* The prototype's car select pack, loaded once for its thumbnails: outside
  * the streaming pools, so no release of a pool frees it. */
 static DataPack s_thumbs;
-static int s_thumbsLoaded, s_thumbsWanted;
+static int s_thumbsLoaded, s_thumbsWanted, s_thumbsLost;
 
 void Port_ProtoInit(void) {
     u32 i;
@@ -427,6 +430,12 @@ static void LoadThumbs(void) {
     s8 sounds;
     s32 ok;
 
+    if (s_thumbsLost) {
+        /* its slots were emptied, and hold other packs' textures by now */
+        s_thumbsLost = 0;
+        DataPack_LoadTextures(&s_thumbs);
+    }
+
     if (s_thumbsLoaded || !s_thumbsWanted || g_bLoadingThreadRunning) {
         return;
     }
@@ -442,7 +451,144 @@ static void LoadThumbs(void) {
         return;
     }
     DataPack_RefreshPtrs(&s_thumbs);
+    s_thumbsLost = 0;
+    Port_ProtoThumbsLoaded();
     Port_Log("prototype: its car select's pictures loaded (%u textures)", (unsigned)s_thumbs.numTextures);
+}
+
+void Port_ProtoTexturesLost(void) {
+    s_thumbsLost = GETP(s_thumbs.base) != NULL;
+}
+
+void Port_ProtoThumbsLoaded(void) {
+    if (GETP(s_thumbs.base) != NULL) {
+        Port_TexPackLoaded(&s_thumbs, Prefixed("HW_IPack", 8), 1, THUMB_PACK);
+    }
+}
+
+const char *Port_ProtoCarName(u32 n, int *inGame) {
+    static char name[48];
+    int mode = Port_ProtoMode();
+
+    if (n >= NUM_CARS) {
+        return NULL;
+    }
+    *inGame = Wanted(mode, n);
+    if (ProtoOnlyName(n) != NULL) {
+        SDL_strlcpy(name, ProtoOnlyName(n), sizeof(name));
+        name[SDL_strlen(name) - 1] = 0;     /* its "*" */
+    } else {
+        SDL_snprintf(name, sizeof(name), "%s (beta)", Port_TexPackCarName(s_cars[n]));
+    }
+    return name;
+}
+
+/* ---- the texture export -------------------------------------------------- */
+
+SDL_IOStream *Port_OpenProtoFile(const char *name);     /* dvd.c */
+
+/* One pack, after the shared packs it refers to, each once. */
+static void ExportPack(const char *name, u32 type, u32 id) {
+    static struct {
+        char name[0x10];
+        u32 id;
+    } shared[8];
+    static u32 numShared;
+    DataPack *pack = Allocate(sizeof(DataPack), 0, "");
+    DataPackRef refs[2];
+    u32 i, k;
+
+    if (pack == NULL) {
+        return;
+    }
+    memset(pack, 0, sizeof(DataPack));
+    printf("@convert 1 1 %s\n", name);
+    fflush(stdout);
+    if (!DataPack_LoadFile((char *)name, HND(pack), type, id) || GETP(pack->soundIDs) == NULL) {
+        Port_TexPackExportFailed(name, type, id);
+        Deallocate(pack);
+        return;
+    }
+    Port_TexPackExport(pack, name, type, id);
+    memcpy(refs, pack->refs, sizeof(refs));
+    pack->numSounds = pack->numGX = pack->numShaders = pack->numTextures = pack->numTriggers = 0;
+    DataPack_ReleaseDataPack(pack);
+    Deallocate(pack);
+    for (i = 0; i < 2; i++) {
+        if (refs[i].name[0] != PORT_PROTO_PREFIX || refs[i].id == 0) {
+            continue;
+        }
+        for (k = 0; k < numShared && (shared[k].id != refs[i].id || strcmp(shared[k].name, refs[i].name) != 0); k++) {
+        }
+        if (k == numShared && numShared < SDL_arraysize(shared)) {
+            SDL_strlcpy(shared[k].name, refs[i].name, sizeof(shared[k].name));
+            shared[k].id = refs[i].id;
+            numShared++;
+            ExportPack(shared[k].name, 8, shared[k].id);
+        }
+    }
+}
+
+/* The shared packs its packs refer to, loaded to stay. Left to the first pack that needs one, its
+ * slot would keep the name in that pack, which the export lets go. */
+void Port_ProtoExportBegin(void) {
+    static const struct {
+        const char *archive;
+        u32 id;
+    } shared[] = { { "HW_share", 1 }, { "HW_Cars", 2 } };
+    u32 i;
+
+    DataPack_EnableLoadingSounds(0);
+    for (i = 0; Port_ProtoMode() != PORT_PROTO_OFF && i < SDL_arraysize(shared); i++) {
+        s32 slot = FileStreaming_LoadDataPack((char *)Prefixed(shared[i].archive, SDL_strlen(shared[i].archive)), 8,
+                                              shared[i].id, 0);
+
+        if (slot >= 0) {
+            FileStreaming_InitializeDataPack((u32)slot, 8, 1);
+        }
+    }
+}
+
+void Port_ProtoExport(void) {
+    int mode = Port_ProtoMode();
+    u32 n, i;
+
+    if (mode == PORT_PROTO_OFF) {
+        return;
+    }
+    DataPack_EnableLoadingSounds(0);
+    for (n = 0; n < NUM_CARS; n++) {    /* ("replace": the rest went with the release's archive) */
+        if (Wanted(mode, n)) {
+            ExportPack(Prefixed("HW_Cars", 7), 0, n);
+        }
+    }
+    ExportPack(Prefixed("HW_IPack", 8), 1, THUMB_PACK);
+    for (n = 0; mode == PORT_PROTO_ADDED && n < SDL_arraysize(s_tracks); n++) {
+        char world[64], file[72];
+        u32 head[4], toc[6];
+        SDL_IOStream *io;
+        char *c;
+
+        SDL_snprintf(world, sizeof(world), "%c%s", PORT_PROTO_PREFIX, s_tracks[n].world);
+        SDL_snprintf(file, sizeof(file), "%s.xgc", s_tracks[n].world);
+        for (c = file; *c; c++) {
+            *c = *c == '\\' ? '/' : *c;
+        }
+        io = Port_OpenProtoFile(file);
+        if (io == NULL || SDL_ReadIO(io, head, sizeof(head)) != sizeof(head)) {
+            Port_TexPackExportFailed(world, 4, 0);
+        } else {
+            for (i = 0; i < head[3] && SDL_ReadIO(io, toc, sizeof(toc)) == sizeof(toc); i++) {
+                if (toc[1] < 11 && toc[1] != 7) {       /* (a quadrant has no textures) */
+                    ExportPack(world, toc[1], toc[2]);
+                }
+            }
+        }
+        if (io != NULL) {
+            SDL_CloseIO(io);
+        }
+    }
+    DataPack_CloseFiles();
 }
 
 s32 Port_ProtoTexture(const char *archive, const char *rest) {
@@ -483,7 +629,7 @@ static const f32 s_chase[6] = { 75.0f, 25.0f, 3.6f, 40.0f, 20.0f, 0.235f };
  * is marked in CarAHud 0x14 (0 in every car, never read). */
 #define HUD_MARK 0x50524F54u    /* "PROT" */
 
-static int DebugHud(void) {
+int Port_ProtoDebugHud(void) {
     static int on = -1;
 
     if (on < 0) {
@@ -515,7 +661,7 @@ static void FixHud(u8 *car) {
             char *str = strings != NULL ? HP(strings[0]) : NULL;
 
             if (def->role == 19 && str != NULL && str[0] == 'X' && str[1] == ':') {
-                if (DebugHud()) {
+                if (Port_ProtoDebugHud()) {
                     *(u32 *)(hud + 0x14) = HUD_MARK;
                 } else {
                     str[0] = 0;
@@ -546,7 +692,7 @@ void Port_ProtoHudInfo(CarA *car, InterfaceHudInfo *info) {
     info->message19.h = HND(&s_readout->slot);
 }
 
-static void FixCar(DataPack *pack, u8 *car) {
+static void FixCar(DataPack *pack, u8 *car, const char *name, u32 id) {
     u8 *engine = HP(*(u32 *)(car + 0x80));
     u32 l, i, slot;
 
@@ -573,9 +719,9 @@ static void FixCar(DataPack *pack, u8 *car) {
      * groups flagged 0x4000, which RenderGroup skips), the prototype's a
      * closed hull as a plain lit geometry (docs/beta-cars/research/
      * geometry.md §1.7, HWVX-X-FILE-EDITOR). Drawn in a race (CarA_Draw,
-     * state 5) it covered the car in black. Left out: the car has no
-     * shadow volume. */
-    *(u32 *)(car + 0x54) = 0;
+     * state 5) it covered the car in black. Its edges are worked out
+     * (Port_ProtoCars.c). */
+    Port_ProtoCarShadow(pack, (CarAInfo *)car);
     FixHud(car);
     if (*(f32 *)(car + 4) == 0.0f) {
         *(f32 *)(car + 4) = 2.0f;   /* viewOffset y: the turntable */
@@ -586,14 +732,13 @@ static void FixCar(DataPack *pack, u8 *car) {
             GETP(pack->base)[slot - 0x14] = 1;
         }
     }
+    Port_ProtoCarFinish(pack, (CarAInfo *)car, name, id);
 }
 
 void Port_ProtoPackLoaded(DataPack *pack, const char *name, u32 type, u32 id) {
     u8 *base = GETP(pack->base), *tab;
     u32 i;
 
-    (void)name;
-    (void)id;
     if (!pack->portProto || type != 0 || base == NULL || (tab = HP(*(u32 *)(base + 4))) == NULL) {
         return;
     }
@@ -601,7 +746,7 @@ void Port_ProtoPackLoaded(DataPack *pack, const char *name, u32 type, u32 id) {
         u8 *car = HP(*(u32 *)(tab + 8 * i));
 
         if (car != NULL) {
-            FixCar(pack, car);
+            FixCar(pack, car, name, id);
         }
     }
 }

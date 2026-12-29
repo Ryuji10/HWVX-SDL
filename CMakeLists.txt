@@ -49,6 +49,46 @@ file(WRITE ${HWVX_GEN_DIR}/prompts_bin.h.new
 unset(HWVX_PROMPTS_HEX)
 execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${HWVX_GEN_DIR}/prompts_bin.h.new ${HWVX_GEN_DIR}/prompts_bin.h)
+# The Blender script the model export writes (game/Port_ModelExport.c), as bytes.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/blender/make_icons.py)
+file(READ ${CMAKE_SOURCE_DIR}/assets/blender/make_icons.py HWVX_ICONS_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," HWVX_ICONS_HEX "${HWVX_ICONS_HEX}")
+file(WRITE ${HWVX_GEN_DIR}/make_icons_py.h.new
+    "/* Generated from assets/blender/make_icons.py (CMakeLists.txt). */\nstatic const unsigned char g_makeIconsPy[] = { ${HWVX_ICONS_HEX} };\n")
+unset(HWVX_ICONS_HEX)
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${HWVX_GEN_DIR}/make_icons_py.h.new ${HWVX_GEN_DIR}/make_icons_py.h)
+# The engine recordings (assets/engines, one .ogg per car; src/port/enginesnd.c), put into the
+# program as they are: the assembler reads the files, and a table names them.
+file(GLOB HWVX_ENGINES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/engines/*.ogg)
+enable_language(ASM)
+if(APPLE)
+    set(HWVX_ENGINE_ASM "    .const_data\n")
+    set(HWVX_ENGINE_SYM "_")
+elseif(WIN32)
+    set(HWVX_ENGINE_ASM "    .section .rdata,\"dr\"\n")
+    set(HWVX_ENGINE_SYM "")
+else()
+    set(HWVX_ENGINE_ASM "    .section .note.GNU-stack,\"\",%progbits\n    .section .rodata\n")
+    set(HWVX_ENGINE_SYM "")
+endif()
+set(HWVX_ENGINE_H "/* Generated from assets/engines (CMakeLists.txt). */\n")
+set(HWVX_ENGINE_TAB "")
+set(i 0)
+foreach(ogg ${HWVX_ENGINES})
+    get_filename_component(car "${ogg}" NAME_WE)
+    string(REGEX REPLACE "^.*/([^/]*)\\.ogg$" "\\1" car "${ogg}")
+    string(APPEND HWVX_ENGINE_ASM "    .balign 16\n    .globl ${HWVX_ENGINE_SYM}g_engine${i}\n${HWVX_ENGINE_SYM}g_engine${i}:\n    .incbin \"${ogg}\"\n    .globl ${HWVX_ENGINE_SYM}g_engine${i}End\n${HWVX_ENGINE_SYM}g_engine${i}End:\n    .byte 0\n")
+    string(APPEND HWVX_ENGINE_H "extern const unsigned char g_engine${i}[], g_engine${i}End[];\n")
+    string(APPEND HWVX_ENGINE_TAB "    { \"${car}\", g_engine${i}, g_engine${i}End },\n")
+    math(EXPR i "${i} + 1")
+endforeach()
+file(WRITE ${HWVX_GEN_DIR}/engine_data.S.new "${HWVX_ENGINE_ASM}")
+file(WRITE ${HWVX_GEN_DIR}/engine_data.h.new
+    "${HWVX_ENGINE_H}static const struct {\n    const char *car;\n    const unsigned char *data, *end;\n} s_engineFiles[] = {\n${HWVX_ENGINE_TAB}    { \"\", 0, 0 },\n};\n")
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/engine_data.S.new ${HWVX_GEN_DIR}/engine_data.S)
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/engine_data.h.new ${HWVX_GEN_DIR}/engine_data.h)
+set_source_files_properties(${HWVX_GEN_DIR}/engine_data.S PROPERTIES OBJECT_DEPENDS "${HWVX_ENGINES}")
 include_directories(${HWVX_GEN_DIR})
 
 # Compressed audio for mods (src/audiodec over src/third_party's dr_wav/dr_flac/
@@ -68,6 +108,7 @@ endif()
 
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/game/*.c)
 file(GLOB PORT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/port/*.c)
+list(APPEND PORT_SOURCES ${HWVX_GEN_DIR}/engine_data.S)
 
 if(ANDROID)
     # SDL's Java activity loads libSDL3.so and libmain.so. The Gradle build

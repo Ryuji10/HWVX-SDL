@@ -12,6 +12,7 @@
 #include "World.h"
 #include "ThingManager.h"
 #include "Port_TexPack.h"
+#include "Port_Collect.h"
 
 extern StreamingPack *g_StreamingDataPacks[11];
 extern u32 g_MaxStreamingDataPacks[11];
@@ -24,7 +25,9 @@ extern s8 g_bLoadQuadrants;
 extern s8 g_bLoadDataPack;
 extern s32 g_numDataPacksToRelease;
 extern s32 g_numQuadPacksToRelease;
-extern void *g_pPacksToBeReleased[10];
+/* port: retail's holds 10, and World_Unload queues every pack of the level at once: one with more than 10
+ * kinds of item wrote past it. Room for all the slots there are, and see FileStreaming_ReleaseDataPack. */
+static void *g_pPacksToBeReleased[256];
 extern void *g_pQuadPackToBeReleased[11];
 extern s32 g_dataPackToLoadType;
 extern WorldQuad *g_LoadedQuadrants[11];
@@ -179,6 +182,7 @@ void FileStreaming_ResetQuadResources(void)
     QuadItem *item;
     WorldQuad *quad;
 
+    Port_CollectRestart();          /* port: the hidden pickups */
     paused = Trigger_IsTACSystemPaused();
     Trigger_PauseTACSystem(1);
     g_LoadedQuadrants[g_numQuadPacksInMemory] = g_pWorldQuadrant;
@@ -398,6 +402,7 @@ void FileStreaming_HeartBeatItems(void)
     QuadItem *item;
     ItemThing *thing;
 
+    Port_CollectHeartbeat();        /* port: the hidden pickups */
     g_LoadedQuadrants[g_numQuadPacksInMemory] = g_pWorldQuadrant;
     g_itemTimer += g_iDeltaTimeMS;
     if (g_itemTimer > 1500) {
@@ -762,6 +767,10 @@ s32 FileStreaming_ReleaseDataPack(u32 index, s32 type)
     {
         DestroyMusic();
     }
+    if (g_numDataPacksToRelease >= sizeof(g_pPacksToBeReleased) / sizeof(g_pPacksToBeReleased[0]))
+    {
+        FileStreaming_HeartBeat();      /* port: full: those queued go now */
+    }
     g_pPacksToBeReleased[g_numDataPacksToRelease++] = pack;
     return 1;
 }
@@ -822,8 +831,11 @@ void LoadDataPack(void)
     pack = g_pDataPackToLoad;
     if (pack != NULL)
     {
+        u32 type = g_dataPackToLoadType;    /* port: a pack this one refers to may load meanwhile */
+
         g_pDataPackToLoad = NULL;
         pack->loaded = 1;
-        DataPack_LoadFile(GETP(pack->name), HND(&pack->pack), g_dataPackToLoadType, pack->id);
+        DataPack_LoadFile(GETP(pack->name), HND(&pack->pack), type, pack->id);
+        Port_ProtoCarLoading(&pack->pack, GETP(pack->name), type, pack->id);    /* port: what a prototype car lacks */
     }
 }

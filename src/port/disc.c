@@ -167,6 +167,39 @@ static Uint32 Lookup(const char *name) {
     }
 }
 
+/* The entries from `i` to `end`, whose folder is `path` (n characters, room for `size`). */
+static void Each(Uint32 i, Uint32 end, char *path, size_t n, size_t size, void (*fn)(const char *path, void *user), void *user) {
+    while (i < end && i < d.entries) {
+        const Uint8 *e = d.fst + i * 12;
+        size_t k = (size_t)SDL_snprintf(path + n, size - n, "%s%s", EntryName(i), e[0] != 0 ? "/" : "");
+
+        if (e[0] != 0) {
+            Uint32 next = GetBE32(e + 8);
+
+            if (next <= i || next > end) {
+                return;                     /* damaged */
+            }
+            if (n + k < size) {
+                Each(i + 1, next, path, n + k, size, fn, user);
+            }
+            i = next;
+        } else {
+            if (n + k < size) {
+                fn(path, user);
+            }
+            i++;
+        }
+    }
+}
+
+void Disc_EachFile(void (*fn)(const char *path, void *user), void *user) {
+    char path[256];
+
+    if (d.io != NULL) {
+        Each(1, d.entries, path, 0, sizeof(path), fn, user);
+    }
+}
+
 typedef struct DiscFile {
     Uint64 start;
     Uint32 length, pos;
