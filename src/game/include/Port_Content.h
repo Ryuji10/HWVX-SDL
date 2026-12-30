@@ -100,6 +100,7 @@ typedef struct PortContentEntry {
                              * where that can't be had (online, the lists' fallbacks) */
 } PortContentEntry;
 s32 Port_ContentRegisterEntry(int kind, const PortContentEntry *e);
+void Port_ContentRename(int kind, u32 i, const char *name);
 /* A registered entry's look (NULL each where the alias's is used): 1; 2 if
  * it's reserved; 0 if entry i isn't registered. */
 int Port_ContentLook(int kind, u32 i, const char **name, const char **suffix, const char **thumbnail);
@@ -180,6 +181,9 @@ void Port_ContentPatchInterface(struct InterfaceHeader *h);
  * Port_ContentPatchInterface for every screen created; HWVX_START calls it
  * for the title's screen before it starts a race. */
 void Port_ContentLearnTracks(const struct InterfaceHeader *root);
+/* The scripts as the data has them, their selects not learned yet: the next menu takes in the tracks registered
+ * since. Only while a level is played (the menus are loaded anew after it). */
+void Port_ContentForgetTracks(void);
 /* The track number of progression `prog`'s world select entry `local` (the
  * select's track variable: the family's numbers, then one per registered
  * track of the family); `local` itself where there's none. */

@@ -479,7 +479,7 @@ enum {
     SET_RESSCALE,                                           /* Display */
     SET_ENGINES, SET_STEREO, SET_MOVIES,                                 /* Audio */
     SET_MOUSESTEER, SET_ORBITCAM, SET_PROMPTS,              /* Controls */
-    SET_MAINMENU, SET_SUBSTEPS, SET_FALLFIX, SET_DISCORD, SET_COLLECT,  /* Game */
+    SET_MAINMENU, SET_SUBSTEPS, SET_FALLFIX, SET_DISCORD, SET_COLLECT, SET_MAKER,  /* Game */
     SET_COUNT
 };
 
@@ -524,6 +524,8 @@ static const struct {
       "HWVX_DISCORD", { "Off", "On" } },
     { SEC_GAME, "Place collectibles", "For making levels, in one-player: F5 kind, F6 put down, F7 take away.",
       "HWVX_COLLECTEDIT", { "Off", "On" } },
+    { SEC_GAME, "Level maker", "Make challenges and battle arenas while you drive in Joyride: F4 starts one.",
+      "HWVX_LEVELMAKER", { "Off", "On" } },
 };
 
 /* The Renderer row's choices: Auto, then the renderers this machine can start
@@ -598,6 +600,7 @@ static int *SettingVar(int i) {
     case SET_FALLFIX: return &g_port.fallFix;
     case SET_DISCORD: return &g_port.discord;
     case SET_COLLECT: return &g_port.collectEdit;
+    case SET_MAKER: return &g_port.levelMaker;
     case SET_PROMPTS: return &g_port.prompts;
     case SET_DRAWDIST: return &g_port.drawDist;
     case SET_ENGINES: return &g_port.engineSounds;

@@ -1,6 +1,7 @@
 /* VI (video interface): frame presentation, pacing and the SDL event pump. */
 #include "port_internal.h"
 #include "../game/include/Port_Collect.h"
+#include "../game/include/Port_OwnLevels.h"
 
 static void (*s_postRetrace)(u32);
 static u32 s_retraceCount;
@@ -24,7 +25,13 @@ void Port_PumpEvents(void) {
     Pad_PortMouseUpdate();   /* mouse steering: capture or release (pad.c) */
     while (SDL_PollEvent(&ev)) {
         Port_TextHandleEvent(&ev);
+        if (Port_LevelMakerTyping() && !SDL_TextInputActive(g_port.window)) {
+            SDL_StartTextInput(g_port.window);
+        }
         switch (ev.type) {
+        case SDL_EVENT_TEXT_INPUT:
+            Port_LevelMakerType(ev.text.text, 0);
+            break;
         case SDL_EVENT_QUIT:
             g_port.quit = 1;
             break;
@@ -41,7 +48,17 @@ void Port_PumpEvents(void) {
             if (ev.key.key == SDLK_F9 && !ev.key.repeat) {
                 Port_PosHudMark();   /* the position readout's spots, to the log */
             }
-            if (ev.key.key >= SDLK_F5 && ev.key.key <= SDLK_F7 && !ev.key.repeat && Port_CollectEditing()) {
+            if (Port_LevelMakerTyping()) {      /* a name being typed: not the car's keys */
+                Port_LevelMakerType(NULL, ev.key.key == SDLK_BACKSPACE ? 8 : ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER ? 13 :
+                                          ev.key.key == SDLK_ESCAPE ? 27 : 0);
+                if (!Port_LevelMakerTyping() || ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) {
+                    SDL_StopTextInput(g_port.window);
+                }
+                break;
+            }
+            if (ev.key.key >= SDLK_F4 && ev.key.key <= SDLK_F9 && !(ev.key.mod & SDL_KMOD_ALT) && Port_LevelMakerOn()) {
+                Port_LevelMakerKey((int)(ev.key.key - SDLK_F4), (ev.key.mod & SDL_KMOD_SHIFT) != 0, ev.key.repeat);
+            } else if (ev.key.key >= SDLK_F5 && ev.key.key <= SDLK_F7 && !ev.key.repeat && Port_CollectEditing()) {
                 Port_CollectKey((int)(ev.key.key - SDLK_F5));    /* hidden pickups: which, put, take away */
             }
             Pad_PortHandleEvent(&ev);

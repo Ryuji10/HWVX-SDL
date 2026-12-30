@@ -1,5 +1,6 @@
 /* PAD: GameCube controllers from SDL gamepads (plus keyboard on port 1). */
 #include "port_internal.h"
+int Port_LevelMakerTyping(void);     /* game/Port_LevelMaker.c */
 
 typedef struct PADStatus {
     u16 button;
@@ -216,6 +217,9 @@ u32 Port_KeyboardKeys(void) {
     const bool *k = SDL_GetKeyboardState(NULL);
     u32 bits = 0, i;
 
+    if (Port_LevelMakerTyping()) {  /* a level's name is being typed */
+        return 0;
+    }
     for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         if (k[keys[i]]) {
             bits |= 1u << i;

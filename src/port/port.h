@@ -201,6 +201,32 @@ int Port_ReplaceFile(const char *from, const char *to);
  * fsync / FlushFileBuffers). 1 on success, else SDL_GetError. */
 struct SDL_IOStream;
 int Port_SyncIO(struct SDL_IOStream *io);
+/* A file opened so that other streams on it, in this program or another, can go on reading
+ * and writing it (SDL's own opens on Windows keep writers out while a file is read, and
+ * everybody out while it is written). write: for reading and writing, made if it isn't there
+ * and never emptied by the open (Port_TruncateIO does that); one writer at a time, across
+ * programs: NULL with *busy set while another has it. */
+struct SDL_IOStream *Port_OpenShared(const char *path, int write, int *busy);
+int Port_TruncateIO(struct SDL_IOStream *io);
+/* runlog.c: the record of this run in the player's folder (hwvx.log, the run before, and
+ * hwvx-crashes.log: an entry per run that ended badly), and the crash handlers that write it.
+ * Port_RunLogFrame: once a frame (a line a minute with the memory in use). Port_RunLogNote:
+ * an entry for an end that isn't a crash; Port_RunLogFatal: Port_Fatal's, with the stack. */
+void Port_RunLogOpen(const char *version, int argc, char **argv);
+void Port_RunLogClose(void);
+void Port_RunLogFrame(void);
+void Port_RunLogNote(const char *fmt, ...) PORT_PRINTF(1, 2);
+void Port_RunLogFatal(const char *message);
+/* What the graphics card says this program uses of what Windows allows it (Direct3D's
+ * numbers, whichever renderer draws); 0 where there is no such count. */
+int Port_VideoMemory(u64 *used, u64 *budget);
+/* The graphics device taken away under the game (the driver reset, hung or removed): 1 when an
+ * SDL error says so. Port_DeviceLost: said in plain words, recorded, and the run ended with
+ * PORT_EXIT_DEVICE_LOST (the editor tells it from a crash; the game on its own starts itself
+ * again, once). Never returns. */
+#define PORT_EXIT_DEVICE_LOST 113
+int Port_DeviceLostError(const char *error);
+void Port_DeviceLost(const char *what, const char *error) __attribute__((noreturn));
 /* --reset-save (main_sdl.c): 1 when this boot starts from the default game
  * data (GameSetting_Init) and skips the autoload of the newest save;
  * GameSettings_PortAutoLoad reads it. */

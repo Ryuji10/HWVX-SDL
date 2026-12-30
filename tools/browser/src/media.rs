@@ -261,6 +261,37 @@ pub fn wav_bytes_channels(rate: u32, channels: u16, pcm: &[i16]) -> Vec<u8> {
 
 /// Opens a file in the system's default app (a video in the user's video player): xdg-open,
 /// macOS open, Windows explorer. The path is an argument, never inside a command's text.
+/// Opens a picture to be edited: in `with`, else in what the system edits pictures in (Windows
+/// opens a .png in a viewer; its "edit" is a paint program), else as [`open_external`].
+pub fn edit_picture(path: &std::path::Path, with: Option<&std::path::Path>) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut cmd = match with {
+        Some(w) if cfg!(target_os = "macos") => {
+            let mut c = Command::new("open");
+            c.arg("-a").arg(w).arg(path);
+            c
+        }
+        Some(w) => {
+            let mut c = Command::new(w);
+            c.arg(path);
+            c
+        }
+        None if cfg!(windows) => {
+            // the path as an environment variable, never inside the command's text
+            let mut c = xdlrs::command("powershell");
+            c.env("HWVX_EDIT_FILE", path).args(["-NoProfile", "-Command", "try { Start-Process -FilePath $env:HWVX_EDIT_FILE -Verb Edit -ErrorAction Stop } catch { Start-Process -FilePath $env:HWVX_EDIT_FILE }"]);
+            c
+        }
+        None => return open_external(path),
+    };
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", with.map_or("the paint program".into(), |w| w.display().to_string())))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 pub fn open_external(path: &std::path::Path) -> Result<(), String> {
     use std::process::{Command, Stdio};
     let mut cmd = if cfg!(target_os = "macos") {

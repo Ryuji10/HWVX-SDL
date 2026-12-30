@@ -87,9 +87,10 @@ impl Browser {
                 self.content.folder = p.dir.display().to_string();
                 self.content_note(format!("opened {}", p.name()), false);
                 self.content.sel = p.entries(Kind::Car).first().map(|(u, _)| (Kind::Car, u.clone()));
+                let (dir, name) = (p.dir.clone(), p.name().to_string());
                 self.content.proj = Some(p);
-                self.content.tab = true;
-                self.level.tab = false;
+                self.remember(true, &dir, &name);
+                self.go(crate::Page::Mods);
             }
             Err(e) => self.content_note(e, true),
         }
@@ -106,7 +107,7 @@ impl Browser {
     /// The left panel's Content tab.
     pub(crate) fn content_panel(&mut self, ui: &mut egui::Ui) {
         self.content_tick();
-        ui.label("Mod (its folder, with mod.jsonc)");
+        ui.label("Open a mod (its folder)");
         ui.horizontal(|ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut self.content.folder).desired_width(130.0)).on_hover_text(self.content.folder.clone());
             if (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) | ui.button("Open").clicked() {
@@ -124,6 +125,9 @@ impl Browser {
         let mut choose_in = false;
         egui::CollapsingHeader::new("New mod…").default_open(self.content.proj.is_none()).show(ui, |ui| {
             let c = &mut self.content;
+            if c.new_in.is_empty() {
+                c.new_in = hwvx_browser::data_dir::projects().display().to_string();
+            }
             ui.horizontal(|ui| {
                 ui.label("name");
                 ui.text_edit_singleline(&mut c.new_name);
@@ -183,7 +187,15 @@ impl Browser {
                 self.content_save();
             }
             let packing = self.content.packing.is_some();
-            if ui.add_enabled(!packing, egui::Button::new(if packing { "⏳ Save as mod…" } else { "Save as mod…" })).on_hover_text("an .xmod players install (checked for game data first)").clicked() {
+            if ui.add_enabled(!packing, egui::Button::new("Put in my game")).on_hover_text("saves it and copies it into your own game's mods").clicked() {
+                if dirty {
+                    self.content_save();
+                }
+                if let Some((d, n)) = self.content.proj.as_ref().filter(|p| !p.dirty()).map(|p| (p.dir.clone(), p.name().to_string())) {
+                    self.put_mod(&d, &n);
+                }
+            }
+            if ui.add_enabled(!packing, egui::Button::new(if packing { "⏳ Share…" } else { "Share…" })).on_hover_text("an .xmod file for other players (checked first: nothing of the game's own goes in it)").clicked() {
                 self.content_pack();
             }
         });
@@ -260,8 +272,12 @@ impl Browser {
             }
         }
         let Some((kind, uid)) = self.content.sel.clone() else {
-            ui.heading("Content");
-            ui.label("Select a car or weapon on the left, or add one (+ New car, + New weapon).");
+            ui.heading(if self.content.proj.is_some() { "Pick something" } else { "What a mod is" });
+            ui.label(if self.content.proj.is_some() {
+                "Pick a car, weapon, sound, song or track of the mod on the left, or add one with + New car or + New weapon."
+            } else {
+                "A mod is a package with new cars, weapons and tracks, other numbers for the game's own (speed, weight, damage), and your sounds and music. It is one file that other players can install.\n\nFor a new paint job or engine sound in your own game you don't need one: use the Cars page, or drop the file on the window."
+            });
             return;
         };
         let Some(entry) = self.content.proj.as_ref().and_then(|p| p.doc[kind.section()].get(&uid)).cloned() else {

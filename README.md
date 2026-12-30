@@ -252,6 +252,47 @@ and play a one-player level: F5 picks the kind, F6 puts one where the car is, F7
 nearest away. The list in the save folder is written each time. While it is on every pickup
 of the level shows, picking one up says its name, and nothing counts as found.
 
+Challenges and battle arenas of the port's own (`src/game/Port_OwnLevels.c`): each is one
+small file, `levels/*.jsonc` in the save folder, and plays in one of the five free-roam
+worlds. The Challenge and Battle selects list them after the game's own, with the game's
+intro box, start lights and result screens. Two are built in (`assets/levels`): Cold Start, a
+checkpoint run, and Crater Ring, an arena, both in Burnout Glacier. More can go to
+`extras/levels/` where the program is; the player's own file wins over one of the same name.
+
+```jsonc
+{
+  "format_version": 1,
+  "kind": "challenge",                      // or "arena"
+  "name": "Cold Start",
+  "world": "Burnout Glacier",               // or Monument City, Turbine Sands, Crankshaft Bay, Underworld
+  "text": "Reach every checkpoint before time runs out",
+  "time": 65,                               // seconds; without it, no limit
+  "medals": {"gold": 36, "silver": 42, "bronze": 50},
+  "after": "Challenge 3",                   // locked until that is won: a challenge, a mission or another of these
+  "start": {"pos": [-2382, -166, -2645], "turn": 208},
+  "checkpoints": [{"pos": [-2016, -147, -2958], "size": 26, "time": 5}],    // time: seconds it adds
+  "pickups": [{"item": "gold gear", "pos": [-2147, -147, -3259]}],          // gears: all are needed to win
+  "any_order": true, "keep_health": 75, "air_time": 10, "stunt_points": 3000
+}
+```
+
+An arena has `starts` (two or more, the player's first), `pickups` (a weapon's name, `any
+weapon`, `armor repair`, `bonus points`; `back`: seconds until it returns), `edge` (posts in a
+ring, joined by a wall no car gets through) and `ways` with `links`: where its rivals can
+drive, which most free-roam worlds have no data for. Best times and medals are kept for each
+save in `records.jsonc` in the save folder. They are for one machine, two players on one
+screen included: online they are locked.
+
+The level maker makes them without editing a file: Level maker on the launcher's Settings >
+Game page (`levelmaker=on` in `graphics.cfg`, `HWVX_LEVELMAKER=1`), then a one-player Joyride.
+F4 goes through that world's levels, a new challenge and a new arena; F5 picks what to put
+down (start, checkpoint or edge post, each pickup), F6 puts it where the car is, F7 takes the
+nearest away, F8 opens the settings (F5 the next one, F6 up, F7 down; the name is typed), and
+Shift turns F4 and F5 round. F9 drives the challenge or fights in the arena, and F9 again goes
+back to making it. The first drive that wins sets a new challenge's medals and its time limit.
+While an arena is open in the maker, its rivals learn the way wherever the car drives. Every
+change is saved at once, a built-in level's as the player's own copy.
+
 The menus match across the three releases' data: every main menu has One Player,
 Multi-Player, Load Game, Save Game, Options, Extras and a way out with a confirm
 screen - "Quit Game" (the game's own Confirm Quit screen) on GameCube and PS2 data,
@@ -833,6 +874,17 @@ Debugging aids:
 - `HWVX_GPUDEBUG=1` creates the SDL_GPU device in debug mode (Vulkan
   validation layers, D3D12 debug layer) for the SDL_GPU renderers.
 - Run with `stdbuf -oL` when piping the log, or it's lost on a crash.
+- Every run keeps its log in the preferences folder (`src/port/runlog.c`): `hwvx.log` (each
+  line with its time, a line a minute with the memory in use, the graphics card's too on
+  Windows), `hwvx-previous.log` for the run before, and `hwvx-crashes.log`, an entry per run
+  that ended badly: a crash (what, where as `hwvx.exe+0xOFFSET`, the stack; resolve with
+  `addr2line -f -i -e hwvx.exe $((0x140000000 + 0xOFFSET))` against that version's unstripped
+  build), a fatal error, or the graphics device taken away. `HWVX_NO_RUNLOG=1` turns it off.
+  A lost device (the driver reset or hung: DXGI's 0x887A0005/6/7, Vulkan's
+  `VK_ERROR_DEVICE_LOST`) ends the run with exit code 113 and a plain message instead of a
+  crash; the game on its own starts itself again once. `HWVX_TEST_DEVICELOST=N` pretends
+  one at the Nth frame shown (SDL_GPU renderers), `HWVX_TEST_CRASH=N` writes through a null
+  pointer at frame N.
 - `HWVX_CHEATS=1` turns on every cheat (save data is left alone).
 - `HWVX_SAVES=json` saves to the JSON store (`<pref>/saves/default/`, see
   Saves above) instead of the emulated memory card. `HWVX_PREF_DIR=dir` puts
@@ -1017,8 +1069,45 @@ Debugging aids:
   taken after them; `HWVX_LAUNCHER_DISC=pc=IMAGE` (or `ps2=`) imports a disc
   image as if picked; `HWVX_LAUNCHER_IMPORT="FILE;FILE"` opens the saves
   preview. With `HWVX_PREF_DIR` none of it touches your own files.
-- Making levels: the level editor in the data browser (`tools/browser`) has a user guide in the
-  superproject, `docs/level-editor.md`.
+- HWVX Editor (`tools/browser`, 0.3.4): drop files anywhere on its window and they go into the
+  game. A picture becomes a skin (an edited copy of a car's paint is told by what it looks like,
+  whatever its name and size), a skin's menu picture (3 wide by 2 high, or `icon.png`), or a
+  texture of a pack (by its place in the export: `HW_Cars/car_9/1.png`, or a whole folder laid
+  out so); recordings named `idle 900.wav`, `on 3000.wav`, `off 3000.wav` a car's engine; a song
+  one of the game's; `.jsonc` levels, `collectibles.jsonc` and `.xmod` mods are put in place;
+  level and mod projects, disc images and movies open. What is clear goes in at once, the rest is
+  asked about; each drop has an Undo, and what was replaced is kept two weeks (`replaced/` in the
+  editor's folder). Files go into the player's own save folder ("My game") or an `extras/` folder
+  that ships with a build ("A build to share"). `tools/browser/src/install.rs` has the rules.
+  - My game lists what was added (skins, packs, levels, sounds, mods): try on, rename, turn on or
+    off, take out. Cars shows each car in its skins; Pick colors makes a color skin with the car
+    changing as you pick, Paint it opens a copy of the paint in your paint program and shows each
+    save on the car, and Menu picture from this view makes the skin's picture for the car select.
+  - Worlds, Level editor, Mods, Music & movies and Game files are what the editor had before; the
+    raw data's tree is on Game files, or everywhere with View > Technical details. The level
+    editor's Put in my game installs the level as a mod. F1 lists the shortcuts.
+  - The level editor's + Add > Rule... adds ready-made gameplay in one step (a finish line,
+    checkpoints, a time limit, clock and penalty pickups, things to collect or carry home, laps,
+    a zone to hold, a bomb run and more: 20 rules, each tried in the game), and + Add > Pickup,
+    here lists the game's 48 pickups by name. `tools/browser/RULES.md` has the rules, what the
+    original levels use, and what the game does with each part. Collect them all and Laps count
+    on the HUD, in the place Joyride counts its gears. `HWVX_SCRIPT_LOG=1` logs each trigger of a
+    level as it fires and the places each screen has for a level's numbers; `HWVX_DUMP_EVERY=N`
+    saves every Nth frame of `HWVX_DUMP`.
+  - If the game behind the 3D view stops, it is started again with what was open. An unsaved
+    level is copied every 15 s and offered back after a crash. A graphics driver that refuses the
+    window's drawing, or gives up on it, no longer closes the editor: it starts again with OpenGL
+    (View > Window drawing). `editor-crash.log` and `viewer.log` are in Help > The editor's folder.
+  - 0.3.4 is a stability release. The 3D view lost a command buffer, with its descriptor heaps
+    and uniform buffers, for every frame it showed (a readback's fence released before SDL had
+    seen it signalled: `GPU_GrabFetch` in `src/port/gx_sdlgpu.c` has the story), until the
+    graphics driver gave up; it no longer does. The 3D view draws nothing while a test drive runs
+    or the editor is minimized (the viewer's `hold` command). When the game behind the 3D view
+    or a test drive ends by itself the editor says why: Windows reset the graphics driver (the
+    game's exit code 113), or it crashed and where. `viewer-stops.log` in the editor's folder
+    keeps a line per stop.
+  - It needs `hwvx`, `hwvx-x` (levels and mods; built from the HWVX-X-FILE-EDITOR repository) and
+    `schemas/` beside it. The level editor's guide is `docs/level-editor.md` there.
 - `HWVX_VIEWER=port` runs the game as the data browser's preview and editing
   server instead of the game (`src/port/viewer.c`; 0: any free port, logged):
   line-delimited JSON on 127.0.0.1 to list and load packs, read their nodes,
@@ -1032,7 +1121,9 @@ Debugging aids:
   `HWVX_VIEWER_AUDIO=0` loads them without. `world` loads a whole level as
   the game does, its quadrants streaming around the camera (orbit or free
   fly), with overlays (regions, loaded quadrants, collision, volumes, spawns,
-  nav paths; `src/port/viewer_world.c`). The browser is
+  nav paths; `src/port/viewer_world.c`). `skin` puts a skin on the car on show (`skin`: its name,
+  null: none; `skins` and `texturepacks`: the folders to read; `texturepack`: the pack to draw)
+  and lists the car's. The browser is
   `tools/browser` (`cargo run --release --manifest-path tools/browser/Cargo.toml
   -- --data DIR`), and `tools/viewer_client.py` sends requests from the shell.
 - `HWVX_AUDIODUMP=file` writes the mixed audio to `file`, raw float32 stereo

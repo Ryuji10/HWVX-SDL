@@ -49,6 +49,7 @@
 #include "Port_Proto.h"
 #include "Port_World.h"
 #include "Port_TexPack.h"
+#include "Port_OwnLevels.h"
 
 /* The archives whose packs are numbered as entries are: a car is the type-0
  * pack of its number in HW_Cars (the MCP's carsPack; the worlds' own
@@ -278,6 +279,7 @@ void Port_ContentInit(void) {
     TestExtra(PORT_CONTENT_CAR, "HWVX_TEST_EXTRA_CARS", "car", 3, "HWVX_TEST_EXTRA_CAR_THUMB");
     TestExtra(PORT_CONTENT_ITEM, "HWVX_TEST_EXTRA_ITEMS", "item", 0, "HWVX_TEST_EXTRA_ITEM_THUMB");
     TestExtraTracks();
+    Port_OwnLevelsInit();   /* the port's own challenges and arenas (Port_OwnLevels.h) */
     Port_WorldRegister();   /* HWVX_WORLD: a custom world as a track (Port_World.h) */
     Port_ProtoInit();   /* the prototype's car pictures */
     Port_TexPackInit(); /* the texture pack chosen */
@@ -1060,6 +1062,7 @@ typedef struct Family {
     u32 levels;             /* the script's own */
     u32 numExtra;
     u32 *extra;             /* the registered tracks, in level order */
+    ProgScript *own;        /* the script itself, while a longer copy stands in for it */
 } Family;
 
 static Family s_family[MAX_PROG];
@@ -1280,9 +1283,22 @@ static void Learn(const InterfaceHeader *h, const TrackSelect *ts) {
     }
     ns->count = (s32)(f->levels + f->numExtra);
     SETP(ns->levels, levels);
+    f->own = ps;
     SETP(GETP(mcp->scripts)[ts->prog], ns);
     Port_Log("content: progression %u: tracks %d..%d, %u levels and %u registered", (unsigned)ts->prog, (int)f->first,
              (int)f->last, (unsigned)f->levels, (unsigned)f->numExtra);
+}
+
+void Port_ContentForgetTracks(void) {
+    MCP *mcp = GameSettings_GetMCP();
+    u32 p;
+
+    for (p = 0; mcp != NULL && p < MAX_PROG; p++) {     /* (the copies stay: a level being played may be one's) */
+        if (s_family[p].known && s_family[p].own != NULL) {
+            SETP(GETP(mcp->scripts)[p], s_family[p].own);
+        }
+        SDL_zero(s_family[p]);
+    }
 }
 
 void Port_ContentLearnTracks(const InterfaceHeader *root) {

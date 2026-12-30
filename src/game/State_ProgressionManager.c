@@ -6,6 +6,7 @@
 #include "Port_BattleItems.h"
 #include "Port_Level.h"
 #include "Port_Collect.h"
+#include "Port_OwnLevels.h"
 #include "Port_World.h"
 #include "Port_BattleAI.h"
 #include "Port_BattleControl.h"   /* the extra tiles follow the level's control actions */
@@ -611,6 +612,7 @@ s32 LoadWorldProcess(char *world, s8 loaded)
                 packID = FileStreaming_LoadDataPack(GETP(GETP(WORLD()->gameData)->itemPack), 8, 3, 0);
             }
             Port_CollectWorld(GETP(GETP(WORLD()->gameData)->itemPack));     /* port: this level's hidden pickups */
+            Port_OwnLevelWorld(GETP(GETP(WORLD()->gameData)->itemPack));    /* port: and those of one of the port's own */
         }
         if (!IsLoadingThreadRunning())
         {
@@ -826,6 +828,9 @@ s32 LoadWorldProcess(char *world, s8 loaded)
                         total = (s32)n + want - (s32)ai;
                         if (total > PORT_AI_MAX) {
                             total = PORT_AI_MAX;
+                        }
+                        if (total < (s32)n) {   /* the human slots given over were enough: fewer than the world's own were copied past the end */
+                            total = (s32)n;
                         }
                         nw = SDL_realloc(s_battleTileCars, (size_t)total * sizeof(*nw));
                         if (nw != NULL) {

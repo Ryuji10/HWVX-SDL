@@ -1,0 +1,22 @@
+// Cold Start: the first of the port's own challenges (docs: src/game/Port_OwnLevels.c, README.md).
+{
+  "format_version": 1,
+  "kind": "challenge",
+  "name": "Cold Start",
+  "world": "Burnout Glacier",
+  "text": "Reach every checkpoint before time runs out",
+  "time": 65,
+  "medals": {"gold": 36, "silver": 42, "bronze": 50},
+  "start": {"pos": [-2381.7, -166, -2645.2], "turn": 208},
+  "checkpoints": [
+    {"pos": [-2016, -147, -2958], "size": 26},
+    {"pos": [-2147, -147, -3259], "size": 26},
+    {"pos": [-2761, -69, -3196], "size": 26},
+    {"pos": [-3524, -69, -2619], "size": 26},
+    {"pos": [-3999, -39, -1824], "size": 26},
+    {"pos": [-4219, 25, -1274], "size": 26},
+    {"pos": [-3713, 103, -1085], "size": 26},
+    {"pos": [-2943, 103, -1084], "size": 26},
+    {"pos": [-2521, 110, -995], "size": 26}
+  ]
+}

@@ -8,7 +8,8 @@
 use crate::{Browser, Pending};
 use eframe::egui;
 use hwvx_browser::testdrive::{self, LevelError, Options, Prepared, TestDrive};
-use crate::level_edit::EditState;
+use crate::level_edit::{EditState, Sel};
+use crate::shell;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -48,6 +49,8 @@ pub struct LevelState {
     ended_shown: bool,
     auto_started: bool,
     sharing: Option<Receiver<Result<String, String>>>,
+    /// the .xmod being made goes into the player's game once it is there
+    to_game: Option<PathBuf>,
     /// a project to open in place of one with unsaved edits, once the person says so
     confirm_open: Option<String>,
     pub edit: EditState,
@@ -76,7 +79,7 @@ impl Browser {
         let dirty = self.level.edit.proj.as_ref().map(|p| p.dirty()).unwrap_or(false);
         if dirty {
             self.level.confirm_open = Some(dir.to_string());
-            self.level.tab = true;
+            self.go(crate::Page::Level);
             return;
         }
         self.open_level_now(dir);
@@ -97,6 +100,22 @@ impl Browser {
         }
         self.level.errors.clear();
         self.edit_open(dir);
+        if self.level.edit.proj.is_some() {
+            let name = self.level.summary["name"].as_str().unwrap_or("a level").to_string();
+            self.remember(false, std::path::Path::new(dir), &name);
+        }
+        self.level_world();
+    }
+
+    /// The open level's world into the 3D view, if it isn't there (or on its way).
+    pub(crate) fn level_world(&mut self) {
+        let coming = self.pending.values().any(|(p, _)| matches!(p, Pending::World | Pending::Load));
+        if self.shell.page != crate::Page::Level || self.level.edit.proj.is_none() || self.viewer.is_none() || self.args.world.is_some() || coming || self.shows_level_world() {
+            return;
+        }
+        if let Some(w) = self.level.summary["world"].as_str().map(str::to_string) {
+            self.request("world", json!({"name": w}), Pending::World);
+        }
     }
 
     /// What a test drive compiles: the project as edited (a copy in the scratch folder when it
@@ -135,7 +154,7 @@ impl Browser {
     /// Test drive (F5): from the top: compile, start.
     pub(crate) fn test_drive(&mut self) {
         if self.level.project.is_empty() {
-            self.level.tab = true;
+            self.go(crate::Page::Level);
             self.level.message = "open a level project first (its folder, with level.jsonc)".into();
             return;
         }
@@ -245,15 +264,26 @@ impl Browser {
                     ctx.request_repaint_after(Duration::from_millis(100));
                 }
                 Err(TryRecvError::Disconnected) => self.level.message = "saving the mod stopped".into(),
-                Ok(Ok(line)) => self.level.message = format!("saved as a mod: {line}"),
+                Ok(Ok(line)) => match self.level.to_game.take() {
+                    Some(p) => {
+                        self.level.message.clear();
+                        let name = self.level.summary["name"].as_str().unwrap_or("level").to_string();
+                        self.put_mod(&p, &name);
+                    }
+                    None => {
+                        self.level.message = format!("saved as a mod: {line}");
+                        self.toast("Saved. Other players drop the .xmod on their editor or install it on the launcher's Mods page.", false);
+                    }
+                },
                 Ok(Err(why)) => {
-                    self.level.message = "not saved as a mod: see the errors".into();
+                    self.level.to_game = None;
+                    self.level.message = "not made into a mod: see the problems".into();
                     self.level.errors = why
                         .lines()
                         .filter(|l| !l.trim().is_empty())
                         .map(|l| LevelError { message: l.trim().to_string(), ..Default::default() })
                         .collect();
-                    self.level.tab = true;
+                    self.go(crate::Page::Level);
                 }
             }
         }
@@ -267,7 +297,7 @@ impl Browser {
                 Ok(Err(errs)) => {
                     self.level.message = format!("{} error{}: not started", errs.len(), if errs.len() == 1 { "" } else { "s" });
                     self.level.errors = errs;
-                    self.level.tab = true;
+                    self.go(crate::Page::Level);
                 }
                 Ok(Ok(p)) => match TestDrive::launch(&o, &p, clicked) {
                     Ok(d) => {
@@ -295,6 +325,16 @@ impl Browser {
                     self.level.message = format!("test drive ({}) {how}: back in the editor{}", self.level.route, timings(&pr));
                     if let Some(why) = pr.not_applied {
                         self.level.message = format!("the level was not applied: {why}");
+                    }
+                    // an end that wasn't the level's doing is said as that
+                    match d.end.clone() {
+                        Some(hwvx_browser::ended::End::DeviceLost) => {
+                            self.toast("Windows reset the graphics driver during the test drive, which ended it. That is the driver or another program, not your level: try the drive again.", true);
+                        }
+                        Some(hwvx_browser::ended::End::Crash(what)) => {
+                            self.toast(format!("The game crashed during the test drive ({what}). A record was kept: hwvx-crashes.log, in the editor's folder under testdrive."), true);
+                        }
+                        _ => {}
                     }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
@@ -325,7 +365,7 @@ impl Browser {
             return;
         }
         if self.level.edit.proj.as_ref().map(|p| p.dirty()).unwrap_or(false) {
-            self.level.message = "save the level first (⌘S): the mod is made from its files".into();
+            self.level.message = "save the level first (Ctrl+S): the mod is made from its files".into();
             return;
         }
         let id = self.level.summary["id"].as_str().unwrap_or("uid://level").trim_start_matches("uid://").to_string();
@@ -359,7 +399,7 @@ impl Browser {
         });
         self.level.sharing = Some(rx);
         self.level.errors.clear();
-        self.level.message = "saving as a mod: compiling, checking for game data (the first time about 30 s)…".into();
+        self.level.message = "making the mod: compiling it and checking it (about 30 s the first time)…".into();
     }
 
     /// The system's save dialog. The suggested name comes from the project (a shared one may be
@@ -429,140 +469,190 @@ impl Browser {
     }
 
     pub(crate) fn level_panel(&mut self, ui: &mut egui::Ui) {
-        ui.label("Level project (its folder)");
-        ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.level.project).desired_width(130.0))
-                .on_hover_text(self.level.project.clone());
-            if (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) | ui.button("Open").clicked() {
-                let p = self.level.project.clone();
-                self.open_level(&p);
-            }
-            if ui.button("…").on_hover_text("choose the folder").clicked() {
-                self.ask(Dialog::OpenLevel, Self::pick_folder);
-            }
-        });
+        let open = self.level.edit.proj.is_some();
         if let Some(d) = self.level.confirm_open.clone() {
-            ui.colored_label(egui::Color32::YELLOW, format!("The open level has unsaved edits. Open {d} and drop them?"));
-            ui.horizontal(|ui| {
-                if ui.button("Save, then open").clicked() {
-                    self.edit_save();
-                    if !self.level.edit.proj.as_ref().map(|p| p.dirty()).unwrap_or(false) {
+            shell::card(ui, |ui| {
+                ui.colored_label(shell::WARN, format!("The open level has unsaved edits. Open {d} all the same?"));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(shell::main_button("Save, then open")).clicked() {
+                        self.edit_save();
+                        if !self.level.edit.proj.as_ref().map(|p| p.dirty()).unwrap_or(false) {
+                            self.open_level_now(&d);
+                        } else {
+                            self.level.confirm_open = None;
+                        }
+                    }
+                    if ui.button("Drop the edits").clicked() {
                         self.open_level_now(&d);
-                    } else {
+                    }
+                    if ui.button("Cancel").clicked() {
                         self.level.confirm_open = None;
+                        if let Some(p) = self.level.edit.proj.as_ref() {
+                            self.level.project = p.dir.to_string_lossy().to_string();
+                        }
                     }
-                }
-                if ui.button("Drop the edits and open").clicked() {
-                    self.open_level_now(&d);
-                }
-                if ui.button("Cancel").clicked() {
-                    self.level.confirm_open = None;
-                    if let Some(p) = self.level.edit.proj.as_ref() {
-                        self.level.project = p.dir.to_string_lossy().to_string();
-                    }
-                }
+                });
             });
         }
-        self.new_level_dialog(ui);
-        if let Some(e) = &self.level.summary_error {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
-        } else if self.level.summary.is_object() {
+        if open {
             let s = &self.level.summary;
-            ui.add(
-                egui::Label::new(egui::RichText::new(format!(
-                    "{} · {} · {}",
-                    s["name"].as_str().unwrap_or("?"),
-                    s["mode"].as_str().unwrap_or("?"),
-                    s["world"].as_str().unwrap_or("?").rsplit(['\\', '/']).next().unwrap_or("")
-                )).strong())
-                .truncate(),
-            );
+            let (name, mode, world) = (s["name"].as_str().unwrap_or("A level").to_string(), s["mode"].as_str().unwrap_or("").to_string(), s["world"].as_str().unwrap_or("").to_string());
+            ui.add(egui::Label::new(egui::RichText::new(&name).size(18.0).strong()).truncate()).on_hover_text(&self.level.project);
+            ui.add(egui::Label::new(egui::RichText::new(format!("{mode} in {}", self.world_name(&world))).small().weak()).truncate());
+        } else {
+            ui.label("Make a level of your own, or open one.");
+        }
+        ui.horizontal(|ui| {
+            if ui.button("New…").on_hover_text("a new level").clicked() {
+                self.level.edit.new_requested = true;
+            }
+            if ui.button("Open…").on_hover_text("a level's folder (with level.jsonc); you can also drop it on the window").clicked() {
+                self.ask(Dialog::OpenLevel, Self::pick_folder);
+            }
+            if open {
+                let folder = self.level.edit.proj.as_ref().map(|p| p.dir.clone());
+                if let (true, Some(f)) = (ui.button("Folder").clicked(), folder) {
+                    self.show_file(&f);
+                }
+            }
+        });
+        self.new_level_dialog(ui);
+        self.rules_window(ui);
+        if let Some(e) = &self.level.summary_error {
+            ui.colored_label(shell::BAD, e);
+        }
+        if !open {
+            if let Some(e) = &self.level.edit.load_error {
+                ui.colored_label(shell::BAD, e);
+            }
+            let mut again = None;
+            for (is_mod, dir, name) in self.shell.recent.iter().filter(|r| !r.0) {
+                if ui.link(name).on_hover_text(dir.display().to_string()).clicked() {
+                    again = Some((*is_mod, dir.clone()));
+                }
+            }
+            if let Some((m, d)) = again {
+                self.open_project(m, &d);
+            }
+            return;
         }
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Car");
-            egui::ComboBox::from_id_salt("testdrive_car")
-                .selected_text(hwvx_browser::cars::label(self.level.car))
-                .height(400.0)
-                .show_ui(ui, |ui| {
+        let sharing = self.level.sharing.is_some();
+        ui.horizontal_wrapped(|ui| {
+            self.test_drive_button(ui);
+            if ui.add_enabled(!sharing, egui::Button::new("Put in my game")).on_hover_text("installs it as a mod, as another player would have it").clicked() {
+                self.level_to_game();
+            }
+            if ui.add_enabled(!sharing, egui::Button::new("Share…")).on_hover_text("an .xmod file for other players (checked first: nothing of the game's own goes in it)").clicked() {
+                self.save_as_mod();
+            }
+            if sharing {
+                ui.spinner();
+            }
+        });
+        egui::CollapsingHeader::new("Test drive settings").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Car");
+                egui::ComboBox::from_id_salt("testdrive_car").selected_text(hwvx_browser::cars::label(self.level.car)).height(400.0).show_ui(ui, |ui| {
                     for n in 0..=40u32 {
                         ui.selectable_value(&mut self.level.car, n, hwvx_browser::cars::label(n));
                     }
-                })
-                .response
-                .on_hover_text("the car the test drive starts with (past 32: cars a mod or the prototype adds)");
+                });
+            });
+            ui.checkbox(&mut self.level.skip_intro, "Skip the intro and countdown");
+            if self.level.summary["mode"] == "battle" {
+                ui.checkbox(&mut self.level.random_items, "Random items")
+                    .on_hover_text("as Battle Options' Gadgets: Random, the players' default: every item point rolls a weapon, whatever item you set on it; off: your items as placed");
+            }
+            ui.add_enabled(self.world.status["world"].is_string(), egui::Checkbox::new(&mut self.level.from_here, "Start where the camera is"));
+            if self.shell.technical {
+                ui.checkbox(&mut self.level.build_pack, "Build world pack")
+                    .on_hover_text("off (the default): as a player who installed it as a mod gets it; on: through a world pack of its own built from your data (the older way)");
+            }
         });
-        ui.checkbox(&mut self.level.skip_intro, "Quick start")
-            .on_hover_text("leave out the intro screen and the start's delays (driving at once)");
-        if self.level.summary["mode"] == "battle" {
-            ui.checkbox(&mut self.level.random_items, "Random items")
-                .on_hover_text("the Battle Options' Gadgets: Random, the players' default since the game's 0.4.2: \
-                                every item point rolls a weapon among those the player left on (Battle Options > \
-                                Weapons), whatever item you set on it; off: your items as placed (Gadgets: On)");
-        }
-        ui.add_enabled(self.world.status["world"].is_string(), egui::Checkbox::new(&mut self.level.from_here, "From here"))
-            .on_hover_text("start on the ground under the camera, facing its way (a world must be loaded)");
-        ui.checkbox(&mut self.level.build_pack, "Build world pack")
-            .on_hover_text("off (the default): drive it exactly as a player who installed it as a mod gets it, \
-                            the level file applied to the world as it loads; on: through a world pack of its \
-                            own built from your data (the older way)");
-        ui.horizontal(|ui| self.test_drive_button(ui));
-        let sharing = self.level.sharing.is_some();
-        if ui
-            .add_enabled(!sharing, egui::Button::new(if sharing { "⏳ Save as mod…" } else { "📦 Save as mod…" }))
-            .on_hover_text("pack the level into a .xmod a player installs on the launcher's Mods page \
-                            (its own records only: checked for game data)")
-            .clicked()
-        {
-            self.save_as_mod();
-        }
         if !self.level.message.is_empty() {
-            ui.label(&self.level.message);
+            ui.label(egui::RichText::new(&self.level.message).small());
         }
-        if let Some(d) = self.level.drive.as_ref() {
+        if self.shell.technical
+            && let Some(d) = self.level.drive.as_ref()
+        {
             let pr = d.progress.lock().unwrap().clone();
             ui.label(egui::RichText::new(timings(&pr)).small());
         }
-        if !self.level.errors.is_empty() {
-            ui.separator();
-            ui.strong(format!("{} compile error{}", self.level.errors.len(), if self.level.errors.len() == 1 { "" } else { "s" }));
-            egui::ScrollArea::vertical().id_salt("level_errors").max_height(140.0).show(ui, |ui| {
-                for e in &self.level.errors {
-                    ui.horizontal_wrapped(|ui| {
-                        if !e.file.is_empty() {
-                            ui.monospace(egui::RichText::new(&e.file).strong());
-                        }
-                        if !e.path.is_empty() {
-                            ui.monospace(&e.path);
-                        }
-                    });
-                    ui.add(egui::Label::new(egui::RichText::new(&e.message).color(egui::Color32::LIGHT_RED)).wrap());
-                    ui.add_space(4.0);
-                }
-            });
-        }
-        if self.level.edit.proj.is_some() {
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.level.edit.preview, "Live preview")
-                    .on_hover_text("apply the level to the world on show as it is edited (Worlds tab: load its world)");
-                let n = self.level.edit.errors.len();
-                if n > 0 {
-                    ui.colored_label(egui::Color32::LIGHT_RED, format!("⚠ {n}"));
-                } else {
-                    ui.colored_label(egui::Color32::LIGHT_GREEN, "✓");
-                }
+        self.problem_list(ui);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.level.edit.preview, "Show edits in the 3D view");
+            if self.shell.technical {
                 ui.label(egui::RichText::new(&self.level.edit.preview_note).small().weak());
-            });
-            if !self.world.status["world"].is_string() {
-                if let Some(w) = self.level.summary["world"].as_str().map(str::to_string) {
-                    if ui.button(format!("Load its world ({})", w.rsplit(['\\', '/']).next().unwrap_or(""))).clicked() {
-                        self.request("world", json!({"name": w}), Pending::World);
+            }
+        });
+        if !self.shows_level_world() && self.viewer.is_some() && !self.pending.values().any(|(p, _)| matches!(p, Pending::World)) && ui.button("Show its world").clicked() {
+            if let Some(w) = self.level.summary["world"].as_str().map(str::to_string) {
+                self.request("world", json!({"name": w}), Pending::World);
+            }
+        }
+        self.edit_lists(ui);
+    }
+
+    /// What is wrong with the level, as found while it is edited and by the last test drive: a
+    /// click goes to the thing.
+    fn problem_list(&mut self, ui: &mut egui::Ui) {
+        let mut all = self.level.edit.errors.clone();
+        for e in &self.level.errors {
+            if !all.iter().any(|a| a.message == e.message && a.path == e.path) {
+                all.push(e.clone());
+            }
+        }
+        if all.is_empty() {
+            ui.label(egui::RichText::new("✔ No problems found").small().color(shell::GOOD));
+            return;
+        }
+        let mut go = None;
+        egui::CollapsingHeader::new(egui::RichText::new(format!("⚠ {} to fix", hwvx_browser::install::plural(all.len(), "problem"))).color(shell::BAD)).id_salt("problems").default_open(true).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("problems-list").max_height(170.0).auto_shrink([false, true]).show(ui, |ui| {
+                for e in all.iter().take(60) {
+                    let (place, sel) = place_of(e);
+                    let r = ui.add(egui::Label::new(egui::RichText::new(if place.is_empty() { e.message.clone() } else { format!("{place}: {}", e.message) }).small()).wrap().sense(egui::Sense::click()));
+                    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{} {}", e.file, e.path));
+                    if r.clicked() {
+                        go = sel;
                     }
                 }
-            }
-            self.edit_lists(ui);
+            });
+        });
+        if let Some(s) = go {
+            self.edit_select(s);
         }
+    }
+
+    /// The level into the player's own game: made into a mod, then installed.
+    fn level_to_game(&mut self) {
+        if self.level.edit.proj.as_ref().is_some_and(|p| p.dirty()) {
+            self.edit_save();
+            if self.level.edit.proj.as_ref().is_some_and(|p| p.dirty()) {
+                return self.toast("The level could not be saved, so it was not put in the game.", true);
+            }
+        }
+        let id = self.level.summary["id"].as_str().unwrap_or("uid://level").trim_start_matches("uid://").to_string();
+        let out = self.testdrive_scratch().join("to-game").join(format!("{id}.xmod"));
+        let _ = std::fs::create_dir_all(out.parent().unwrap());
+        self.level.to_game = Some(out.clone());
+        self.save_as_mod_to(out);
+    }
+}
+
+/// A problem's place in words, and what to select for it.
+fn place_of(e: &LevelError) -> (String, Option<Sel>) {
+    if let Some(t) = e.file.strip_prefix("triggers/").and_then(|f| f.strip_suffix(".jsonc")) {
+        return (format!("Trigger {t}"), Some(Sel::Trigger(t.to_string())));
+    }
+    let mut p = e.path.split('/');
+    match (e.file.as_str(), p.next(), p.next()) {
+        ("level.jsonc", Some(k), Some(n)) if ["volumes", "starts", "items", "fxPoints", "timers", "variables", "strings", "objectives"].contains(&k) => (n.to_string(), Some(Sel::Own(k.to_string(), n.to_string()))),
+        ("level.jsonc", Some(k), _) if !k.is_empty() => (k.to_string(), Some(Sel::Settings)),
+        ("", ..) => (String::new(), None),
+        _ => (e.file.clone(), Some(Sel::Settings)),
     }
 }
 
@@ -572,4 +662,18 @@ fn timings(p: &testdrive::Progress) -> String {
         return String::new();
     }
     format!(" · level applied {} · in the race {} · driving {}", ms(p.applied), ms(p.in_race), ms(p.driving))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_problem_leads_to_its_thing() {
+        let e = |f: &str, p: &str| LevelError { file: f.into(), path: p.into(), message: String::new() };
+        assert!(matches!(place_of(&e("triggers/go.jsonc", "param/x")), (s, Some(Sel::Trigger(t))) if s == "Trigger go" && t == "go"));
+        assert!(matches!(place_of(&e("level.jsonc", "volumes/cp1/radius")), (s, Some(Sel::Own(k, n))) if s == "cp1" && k == "volumes" && n == "cp1"));
+        assert!(matches!(place_of(&e("level.jsonc", "world")), (_, Some(Sel::Settings))));
+        assert!(matches!(place_of(&e("", "")), (s, None) if s.is_empty()));
+    }
 }

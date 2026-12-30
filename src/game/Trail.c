@@ -1,4 +1,5 @@
 #include "common.h"
+#include "Port_OwnLevels.h"
 
 typedef struct TrailSegment {
     u32 color[4];
@@ -65,6 +66,7 @@ void Trail_Render(void) {
     u32 count;
     u8 *dst;
 
+    Port_OwnLevelRender();      /* port: checkpoints, an arena's edge */
     count = 0;
     texture = 0xFFFF;
     dst = NULL;

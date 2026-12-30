@@ -340,7 +340,7 @@ impl Browser {
             Kind::Song => return self.audio_in_pack(i, true),
             Kind::Movie => {
                 let Some(m) = hwvx_browser::movie::find_movies(&self.data_folder().unwrap_or_default()).into_iter().find(|m| m.path == e.file) else { return };
-                self.movies.tab = true;
+                self.go(crate::Page::Media);
                 self.open_movie(m, true);
                 return;
             }
@@ -358,10 +358,7 @@ impl Browser {
         let Some(p) = found else {
             return self.fail(format!("{}/{}: not in the viewer's pack list", e.archive, e.pack));
         };
-        self.movies.tab = false;
-        self.world.tab_worlds = false;
-        self.content.tab = false;
-        self.level.tab = false;
+        self.go(crate::Page::Files);
         let here = self.outline.as_ref().is_some_and(|o| o.pack.eq_ignore_ascii_case(&p.pack));
         if !here {
             self.load(&p.archive, &p.type_name, p.id);
@@ -588,7 +585,7 @@ impl Browser {
     pub(crate) fn audio_script(&mut self) -> bool {
         let Some(s) = self.args.audio.clone() else { return true };
         if self.media.view != View::Audio {
-            self.movies.tab = true;
+            self.go(crate::Page::Media);
             self.movies.audio_tab = true;
             self.audio.search = s;
             self.media.view = View::Audio;

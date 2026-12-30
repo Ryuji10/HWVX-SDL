@@ -135,21 +135,21 @@ static double Low1Fps(void) {
  * used here because the GameCube's IPL ROM font was never shipped (stubs.c). */
 static const u8 s_glyph['Z' + 1 - ' '][7] = {
     /* ' ' */ { 0, 0, 0, 0, 0, 0, 0 },
-    { 0, 0, 0, 0, 0, 0, 0 }, /* ! */
+    /* ! */ { 0x04, 0x04, 0x04, 0x04, 0x00, 0x00, 0x04 },
     { 0, 0, 0, 0, 0, 0, 0 }, /* " */
     { 0, 0, 0, 0, 0, 0, 0 }, /* # */
     { 0, 0, 0, 0, 0, 0, 0 }, /* $ */
     /* % */ { 0x19, 0x1A, 0x04, 0x0B, 0x13, 0, 0 },
-    { 0, 0, 0, 0, 0, 0, 0 }, /* & */
-    { 0, 0, 0, 0, 0, 0, 0 }, /* ' */
-    { 0, 0, 0, 0, 0, 0, 0 }, /* ( */
-    { 0, 0, 0, 0, 0, 0, 0 }, /* ) */
+    /* & */ { 0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D },
+    /* ' */ { 0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00 },
+    /* ( */ { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 },
+    /* ) */ { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 },
     { 0, 0, 0, 0, 0, 0, 0 }, /* * */
-    { 0, 0, 0, 0, 0, 0, 0 }, /* + */
-    { 0, 0, 0, 0, 0, 0, 0 }, /* , */
+    /* + */ { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 },
+    /* , */ { 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 },
     /* - */ { 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x00 },
     /* . */ { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C },
-    { 0, 0, 0, 0, 0, 0, 0 }, /* / */
+    /* / */ { 0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x00 },
     /* 0 */ { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E },
     /* 1 */ { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E },
     /* 2 */ { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F },
@@ -160,12 +160,12 @@ static const u8 s_glyph['Z' + 1 - ' '][7] = {
     /* 7 */ { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 },
     /* 8 */ { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E },
     /* 9 */ { 0x0E, 0x11, 0x11, 0x1E, 0x01, 0x02, 0x0C },
-    { 0, 0, 0, 0, 0, 0, 0 }, /* : */
+    /* : */ { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00 },
     { 0, 0, 0, 0, 0, 0, 0 }, /* ; */
     { 0, 0, 0, 0, 0, 0, 0 }, /* < */
     { 0, 0, 0, 0, 0, 0, 0 }, /* = */
-    { 0, 0, 0, 0, 0, 0, 0 }, /* > */
-    { 0, 0, 0, 0, 0, 0, 0 }, /* ? */
+    /* > */ { 0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08 },
+    /* ? */ { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04 },
     { 0, 0, 0, 0, 0, 0, 0 }, /* @ */
     /* A */ { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 },
     /* B */ { 0x1C, 0x11, 0x11, 0x1C, 0x11, 0x11, 0x1C },
@@ -340,13 +340,60 @@ static void PosText(int i, char *out, size_t size) {
 
 /* ---- drawing -------------------------------------------------------------- */
 
+/* ---- the panel (the level maker's, game/Port_LevelMaker.c) ------------------ */
+
+#define PANEL_LINES 18
+static Strip *s_panel[PANEL_LINES];
+static char s_panelText[PANEL_LINES][96];
+static u64 s_panelAt[PANEL_LINES];
+
+void Port_PanelLine(int line, const char *text);
+void Port_PanelLine(int line, const char *text) {
+    int i;
+
+    if (line < 0 || line >= PANEL_LINES) {
+        return;
+    }
+    for (i = 0; text[i] != '\0' && i < (int)sizeof(s_panelText[0]) - 1; i++) {     /* (the font has capitals only) */
+        s_panelText[line][i] = (char)SDL_toupper((unsigned char)text[i]);
+    }
+    s_panelText[line][i] = '\0';
+    s_panelAt[line] = SDL_GetTicks();
+}
+
+static int PanelLive(void) {
+    return s_panelAt[0] != 0 && SDL_GetTicks() - s_panelAt[0] < 250;
+}
+
+static void PanelDraw(int efbW, int efbH, f32 r, int scale) {
+    int top = (int)((f32)efbH * 0.27f), left = (int)((f32)efbW * 0.085f), i;
+
+    for (i = 0; i < PANEL_LINES && s_panelAt[i] != 0 && SDL_GetTicks() - s_panelAt[i] < 250; i++) {
+        Strip *st = s_panel[i];
+        int dst[4];
+
+        if (st == NULL && (st = s_panel[i] = SDL_calloc(1, sizeof(*st))) == NULL) {
+            return;
+        }
+        SetText(st, s_panelText[i], scale);
+        dst[0] = left;
+        dst[1] = top;
+        dst[2] = SDL_min(dst[0] + (int)((f32)st->w * r + 0.5f), efbW);
+        dst[3] = SDL_min(dst[1] + (int)((f32)st->h * r + 0.5f), efbH);
+        if (st->w > 0 && st->h > 0 && dst[3] > dst[1]) {
+            g_gxr->drawImage(st->rgba, st->w, st->h, dst);
+        }
+        top = dst[3];
+    }
+}
+
 void Port_HudDraw(int efbW, int efbH) {
     static u32 draws;
     int winW = 0, winH = 0, scale, vw, vh, i, top;
     f32 r = 1.0f;   /* EFB pixels per window pixel (the resolution scale) */
-    int fps = HudOn() && s_count != 0, pos = Port_PosHudOn();
+    int fps = HudOn() && s_count != 0, pos = Port_PosHudOn(), panel = PanelLive();
 
-    if (!fps && !pos) {
+    if (!fps && !pos && !panel) {
         return;
     }
     /* Sized in window pixels, so the strips look the same at any resolution
@@ -358,6 +405,9 @@ void Port_HudDraw(int efbW, int efbH) {
     }
     scale = (r != 1.0f ? winH : efbH) >= 1000 ? 3 : 2;
     draws++;
+    if (panel) {
+        PanelDraw(efbW, efbH, r, scale);
+    }
     /* The frame rate refreshed about three times a second; a frame's worth of
      * new retraces barely moves the averages anyway. */
     if (fps && ((draws & 31) == 1 || s_strip[0].text[0] == '\0' || scale != s_strip[0].scale)) {

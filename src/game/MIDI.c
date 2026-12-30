@@ -300,6 +300,12 @@ void SetMIDITempo(u32 tempo)
 {
     extern MIDIHeader *g_pHdr;  /* also the IT module's (IT.c), one song at a time */
 
+    /* port: no song (a world's script changing the music of a song that isn't loaded: a level
+     * that wasn't applied, played in another mode) or a tempo of 0: the original read a null
+     * header and divided by zero */
+    if (g_pHdr == NULL || g_pHdr->division == 0 || tempo == 0) {
+        return;
+    }
     g_song.tempoScale = 0xFFFFFFFF / tempo;
     g_song.tickTime = (u32)Mul16_(g_song.tempo, g_song.tempoScale) / g_pHdr->division;
 }

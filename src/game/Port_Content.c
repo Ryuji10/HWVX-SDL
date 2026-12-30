@@ -362,6 +362,16 @@ s32 Port_ContentRegisterEntry(int kind, const PortContentEntry *e) {
     return (s32)(CountOf(k) - 1);
 }
 
+/* Another name for a registered entry; the selects show it once they are made anew. */
+void Port_ContentRename(int kind, u32 i, const char *name) {
+    Kind *k = KindOf(kind);
+
+    if (k != NULL && i >= BaseOf(k) && i - BaseOf(k) < k->numReg) {
+        SDL_free(k->reg[i - BaseOf(k)].name);
+        k->reg[i - BaseOf(k)].name = Dup(name);
+    }
+}
+
 void Port_ContentReset(void) {
     int i;
     u32 j;

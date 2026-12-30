@@ -9,8 +9,12 @@
  * low byte and every sound effect voice would look like voice 1. */
 #define VOICE_ID(v) BE32((v)->id)
 
-extern SFX g_sound[0xFE];
-extern u8 g_soundLst[0xFE];
+/* port: in place of data_gen.c's g_sound and g_soundLst (0xFE of them, the list in bytes); the list: the
+ * free ones, each the next one's index */
+SFX g_portSounds[PORT_NUM_SFX];
+static u16 s_soundLst[PORT_NUM_SFX];
+#define g_sound g_portSounds
+#define g_soundLst s_soundLst
 extern u32 g_freeSound;
 extern s32 g_sfxvol;
 extern s8 g_speakers;
@@ -30,11 +34,11 @@ s32 AudioVoice_Create(void) {
 s32 AudioVoice_Init(void) {
     u32 i;
 
-    for (i = 0; i < 0xFE; i++) {
+    for (i = 0; i < PORT_NUM_SFX; i++) {
         g_soundLst[i] = i + 1;
         g_sound[i].data = 0;
     }
-    g_soundLst[0xFD] = 0xFF;
+    g_soundLst[PORT_NUM_SFX - 1] = 0xFFFF;
     g_freeSound = 0;
     AudioVoice_Init_();
     /* inlined in the original (no such function in the symbol map) */
@@ -65,7 +69,7 @@ u32 CreateSFX(void *desc) {
     u32 idx;
     SFX *sfx;
 
-    if (g_freeSound == 0xFFFFFFFF) {
+    if (g_freeSound >= PORT_NUM_SFX) {     /* port: the original looks for ~0, but its list ends in 0xFF */
         return 0;
     }
     sfx = &g_sound[g_freeSound];
@@ -75,7 +79,7 @@ u32 CreateSFX(void *desc) {
     }
     idx = g_freeSound;
     g_freeSound = g_soundLst[g_freeSound];
-    g_soundLst[idx++] = 0xFF;
+    g_soundLst[idx++] = 0xFFFF;
     return idx;
 }
 
@@ -83,7 +87,7 @@ s8 DestroySFX(u32 handle) {
     u32 data;
 
     handle--;
-    if (handle < 0xFE && g_sound[handle].data != 0) {
+    if (handle < PORT_NUM_SFX && g_sound[handle].data != 0) {
         SFX *sfx = &g_sound[handle];
         Voice *voice;
         u32 i;
@@ -183,7 +187,7 @@ u32 GetVoice(u32 handle, u8 priority) {
     SFX *sfx;
 
     handle--;
-    if (handle < 0xFE && g_sound[handle].data != 0) {
+    if (handle < PORT_NUM_SFX && g_sound[handle].data != 0) {
         sfx = &g_sound[handle];
         voice = GetVoice_(1, priority * 2);
         if (voice != NULL) {
@@ -199,7 +203,7 @@ u32 GetVoice(u32 handle, u8 priority) {
             voice->auxVol = 0x7FFF;
             voice->pan = 0;
             voice->span = -0x7FFF;
-            voice->owner = handle;
+            voice->owner = handle % VOICE_OWNER_STOLEN;     /* port: (only tells voices apart) */
             voice->serial++;
             return VOICE_ID(voice);
         }

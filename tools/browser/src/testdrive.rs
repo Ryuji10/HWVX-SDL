@@ -173,6 +173,11 @@ pub struct TestDrive {
     pub progress: Arc<Mutex<Progress>>,
     pub log: PathBuf,
     exited: Option<String>,
+    /// the game's own folder (its hwvx-crashes.log says why it ended, crate::ended) and when it was started
+    pref: PathBuf,
+    started: std::time::SystemTime,
+    /// how it ended, once it has (the status line's words are `poll`'s)
+    pub end: Option<crate::ended::End>,
 }
 
 impl TestDrive {
@@ -215,6 +220,7 @@ impl TestDrive {
         for (k, v) in &o.env {
             cmd.env(k, v);
         }
+        let started = std::time::SystemTime::now();
         let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", o.game.display()))?;
         let pid = child.id();
         let progress = Arc::new(Mutex::new(Progress::default()));
@@ -253,7 +259,7 @@ impl TestDrive {
                 }
             });
         }
-        Ok(TestDrive { child: Some(child), pid, clicked, progress, log, exited: None })
+        Ok(TestDrive { child: Some(child), pid, clicked, progress, log, exited: None, pref, started, end: None })
     }
 
     /// None while it runs; how it ended once it has (the race left, the window closed).
@@ -262,7 +268,9 @@ impl TestDrive {
             if let Some(c) = self.child.as_mut() {
                 match c.try_wait() {
                     Ok(Some(st)) => {
-                        self.exited = Some(if st.success() { "ended".into() } else { format!("ended ({st})") });
+                        let end = crate::ended::classify(Some(st), &self.pref, self.started);
+                        self.exited = Some(end.phrase());
+                        self.end = Some(end);
                         self.child = None;
                     }
                     Ok(None) => {}

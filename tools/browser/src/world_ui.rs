@@ -5,8 +5,9 @@
 //! the wheel sets the speed, a left drag looks), go to the start, focus the selected object, and
 //! the world's numbers (quadrants loaded, the camera's, fps).
 
-use crate::{Browser, Pending};
+use crate::{Browser, Page, Pending};
 use eframe::egui;
+use hwvx_browser::content_tracks;
 use serde_json::{Value, json};
 use std::time::Instant;
 
@@ -26,6 +27,30 @@ pub struct WorldEntry {
     pub mode: String,
     pub name: String,
     pub world: String,
+    /// as the game's menus have it: "Challenge 4", "Turbine City"
+    pub title: String,
+}
+
+/// The viewer's lists, as the main menu calls them (the multi-player battles are the same worlds
+/// as the others).
+const GROUPS: [(&str, &str); 6] = [
+    ("joyride", "Joyride"),
+    ("adventure", "Adventure missions"),
+    ("challenge", "Challenges"),
+    ("battle", "Battle arenas"),
+    ("drag", "Drag races"),
+    ("mpdrag", "Drag races, more players"),
+];
+
+fn title_of(mode: &str, at: usize, name: &str) -> String {
+    let m = match mode {
+        "adventure" => "mission",
+        "mpdrag" => "drag",
+        "mpbattle" => "battle",
+        m => m,
+    };
+    let track = content_tracks::mode_named(m).map(|m| m.first as usize + at);
+    track.and_then(|t| content_tracks::RETAIL.get(t)).filter(|t| !t.is_empty()).map_or(name.to_string(), |t| t.to_string())
 }
 
 #[derive(Default)]
@@ -40,6 +65,8 @@ pub struct WorldState {
     pub no_clip: bool,
     pub all_quads: bool,
     pub no_fog: bool,
+    /// where the camera was last in each world, to go back to
+    pub cameras: std::collections::HashMap<String, Value>,
 }
 
 impl Browser {
@@ -53,11 +80,13 @@ impl Browser {
         self.world.list = r["worlds"]
             .as_array()
             .map(|a| {
+                let mut seen: std::collections::HashMap<String, usize> = Default::default();
                 a.iter()
-                    .map(|w| WorldEntry {
-                        mode: w["mode"].as_str().unwrap_or("").into(),
-                        name: w["name"].as_str().unwrap_or("").into(),
-                        world: w["world"].as_str().unwrap_or("").into(),
+                    .map(|w| {
+                        let (mode, name) = (w["mode"].as_str().unwrap_or("").to_string(), w["name"].as_str().unwrap_or("").to_string());
+                        let at = seen.entry(mode.clone()).or_default();
+                        *at += 1;
+                        WorldEntry { title: title_of(&mode, *at - 1, &name), mode, name, world: w["world"].as_str().unwrap_or("").into() }
                     })
                     .collect()
             })
@@ -81,99 +110,72 @@ impl Browser {
     }
 
     pub(crate) fn load_world(&mut self, w: &WorldEntry) {
-        self.note(format!("loading the world {} ({})…", w.name, w.mode));
+        self.note(format!("opening {}…", w.title));
         self.request("world", json!({"name": w.world}), Pending::World);
     }
 
-    pub(crate) fn left_tabs(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let m = self.movies.tab;
-            let c = self.content.tab && !m;
-            if ui.selectable_label(!m && !c && !self.level.tab && !self.world.tab_worlds, "Packs").clicked() {
-                self.movies.tab = false;
-                self.content.tab = false;
-                self.level.tab = false;
-                self.world.tab_worlds = false;
+    /// The list down the left of a page with the 3D view.
+    pub(crate) fn left_panel(&mut self, ui: &mut egui::Ui, page: Page) {
+        ui.add_space(4.0);
+        match page {
+            Page::Cars => self.car_list(ui),
+            Page::Worlds => self.world_list(ui),
+            Page::Level => {
+                egui::ScrollArea::vertical().id_salt("level-side").auto_shrink([false, false]).show(ui, |ui| self.level_panel(ui));
             }
-            if ui.selectable_label(!m && !c && !self.level.tab && self.world.tab_worlds, "Worlds").clicked() {
-                self.movies.tab = false;
-                self.content.tab = false;
-                self.level.tab = false;
-                self.world.tab_worlds = true;
+            Page::Mods => {
+                egui::ScrollArea::vertical().id_salt("mods-side").auto_shrink([false, false]).show(ui, |ui| self.content_panel(ui));
             }
-            if ui.selectable_label(!m && !c && self.level.tab, "Level").clicked() {
-                self.movies.tab = false;
-                self.content.tab = false;
-                self.level.tab = true;
+            Page::Media => {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.movies.audio_tab, true, "Music and sounds");
+                    ui.selectable_value(&mut self.movies.audio_tab, false, "Movies");
+                });
+                ui.separator();
+                if self.media.view == crate::View::Scene || self.media.view == crate::View::Audio {
+                    // (what is picked on the left is what the middle shows)
+                    self.media.view = if self.movies.audio_tab { crate::View::Audio } else { crate::View::Scene };
+                }
+                if self.movies.audio_tab { self.audio_side(ui) } else { self.movie_list(ui) }
             }
-            if ui.selectable_label(c, "Content").on_hover_text("new cars and weapons, in a mod").clicked() {
-                self.movies.tab = false;
-                self.content.tab = true;
-                self.level.tab = false;
-            }
-            if ui.selectable_label(m, "Media").on_hover_text("the data's movies, and every sound and song (the Audio browser)").clicked() {
-                self.movies.tab = true;
-                self.content.tab = false;
-                self.level.tab = false;
-            }
-        });
-        ui.separator();
-        if self.movies.tab {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.movies.audio_tab, false, "Movies");
-                ui.selectable_value(&mut self.movies.audio_tab, true, "Audio");
-            });
-            ui.separator();
-            if self.movies.audio_tab {
-                self.audio_side(ui);
-            } else {
-                self.movie_list(ui);
-            }
-        } else if self.content.tab {
-            self.content_panel(ui);
-        } else if self.level.tab {
-            self.level_panel(ui);
-        } else if self.world.tab_worlds {
-            self.world_list(ui);
-        } else {
-            self.pack_list(ui);
+            _ => self.pack_list(ui),
         }
     }
 
+    /// What the menus call a world of the game ("Challenge 4"), by its path; a file's own name
+    /// for one they don't list.
+    pub(crate) fn world_name(&self, world: &str) -> String {
+        self.world.list.iter().find(|w| w.world.eq_ignore_ascii_case(world)).map(|w| w.title.clone()).unwrap_or_else(|| world.rsplit(['\\', '/']).next().unwrap_or(world).to_string())
+    }
+
     fn world_list(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Filter");
-            ui.text_edit_singleline(&mut self.world.filter);
-        });
+        ui.add(egui::TextEdit::singleline(&mut self.world.filter).hint_text("🔍 Find a level").desired_width(f32::INFINITY));
         let loaded = self.world.status["world"].as_str().map(str::to_string);
         if loaded.is_some() {
-            self.world_controls(ui);
-            ui.separator();
+            egui::CollapsingHeader::new("What the view shows").id_salt("world-controls").show(ui, |ui| self.world_controls(ui));
         }
-        let filter = self.world.filter.to_lowercase();
-        let mut modes: Vec<String> = Vec::new();
-        for w in &self.world.list {
-            if !modes.contains(&w.mode) {
-                modes.push(w.mode.clone());
-            }
-        }
+        let find = hwvx_browser::art::plain(&self.world.filter);
         let mut load = None;
         egui::ScrollArea::vertical().id_salt("worlds").auto_shrink([false, false]).show(ui, |ui| {
-            for m in &modes {
+            if self.world.list.is_empty() {
+                ui.weak(if self.viewer.is_some() { "reading the levels…" } else { "The 3D view is starting…" });
+            }
+            for (mode, label) in GROUPS {
                 let rows: Vec<&WorldEntry> = self
                     .world
                     .list
                     .iter()
-                    .filter(|w| &w.mode == m)
-                    .filter(|w| filter.is_empty() || format!("{} {}", w.mode, w.world).to_lowercase().contains(&filter))
+                    .filter(|w| w.mode == mode)
+                    .filter(|w| find.is_empty() || hwvx_browser::art::plain(&format!("{} {label} {}", w.title, w.name)).contains(&find))
                     .collect();
                 if rows.is_empty() {
                     continue;
                 }
-                egui::CollapsingHeader::new(format!("{m} ({})", rows.len())).default_open(!filter.is_empty()).show(ui, |ui| {
+                egui::CollapsingHeader::new(egui::RichText::new(label).strong()).id_salt(mode).default_open(mode == "joyride").open((!find.is_empty()).then_some(true)).show(ui, |ui| {
                     for w in rows {
-                        let r = ui.selectable_label(loaded.as_deref() == Some(w.world.as_str()), egui::RichText::new(&w.name).monospace());
-                        if r.on_hover_text(format!("{}\ndouble-click to load", w.world)).double_clicked() {
+                        let on = loaded.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(&w.world));
+                        let r = ui.add_sized([ui.available_width(), 24.0], egui::Button::selectable(on, &w.title).right_text(egui::RichText::new(&w.name).small().weak()));
+                        if r.clicked() {
                             load = Some(w.clone());
                         }
                     }
@@ -187,7 +189,6 @@ impl Browser {
 
     fn world_controls(&mut self, ui: &mut egui::Ui) {
         let st = self.world.status.clone();
-        ui.strong(st["name"].as_str().unwrap_or(""));
         ui.label(
             egui::RichText::new(format!(
                 "{} quadrants · {} loaded ({} in view) · camera in {} · loaded in {:.0} ms",
@@ -201,13 +202,6 @@ impl Browser {
             .weak(),
         );
         ui.horizontal(|ui| {
-            let mut fly = self.world.fly;
-            ui.selectable_value(&mut fly, false, "Orbit");
-            ui.selectable_value(&mut fly, true, "Fly").on_hover_text("WASD, Q/E down/up, shift faster, the wheel sets the speed, drag to look");
-            if fly != self.world.fly {
-                self.world.fly = fly;
-                self.request("camera", json!({"mode": if fly { "fly" } else { "orbit" }}), Pending::Camera);
-            }
             if ui.button("Start").on_hover_text("go to player 1's start (G)").clicked() {
                 self.request("goto", json!({"port": 1}), Pending::Camera);
             }
@@ -294,5 +288,18 @@ impl Browser {
         self.world.fly = true;
         events.push(json!({"type": "move", "forward": fwd, "right": right, "up": up, "dt": dt, "fast": shift}));
         ui.ctx().request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn worlds_as_the_menus_name_them() {
+        assert_eq!(super::title_of("challenge", 3, "ch1_l8"), "Challenge 4");
+        assert_eq!(super::title_of("adventure", 0, "world1l1"), "Mission 1");
+        assert_eq!(super::title_of("joyride", 4, "world5"), "Underworld");
+        assert_eq!(super::title_of("mpdrag", 0, "race1l1"), "Downtown Race");
+        assert_eq!(super::title_of("other", 0, "x"), "x");
+        assert_eq!(super::title_of("joyride", 99, "x"), "x");
     }
 }

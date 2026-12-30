@@ -572,7 +572,11 @@ void Audio_PortShutdown(void) {
         return;
     }
     s_running = 0;
+    /* it may be waiting for the giant lock, which this thread has: without the window neither
+     * went on, and a game that quit stayed as a process without a window */
+    Port_InterruptWindowBegin();
     SDL_WaitThread(s_axThread, NULL);
+    Port_InterruptWindowEnd();
     if (s_stream != NULL) {
         SDL_DestroyAudioStream(s_stream);  /* also closes the device */
         s_stream = NULL;

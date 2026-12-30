@@ -89,6 +89,24 @@ file(WRITE ${HWVX_GEN_DIR}/engine_data.h.new
 execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/engine_data.S.new ${HWVX_GEN_DIR}/engine_data.S)
 execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/engine_data.h.new ${HWVX_GEN_DIR}/engine_data.h)
 set_source_files_properties(${HWVX_GEN_DIR}/engine_data.S PROPERTIES OBJECT_DEPENDS "${HWVX_ENGINES}")
+# The port's own challenges and arenas (assets/levels; src/game/Port_OwnLevels.c), in the program too.
+file(GLOB HWVX_LEVELS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/levels/*.jsonc)
+set(HWVX_LEVEL_H "/* Generated from assets/levels (CMakeLists.txt). */\n")
+set(HWVX_LEVEL_TAB "")
+set(i 0)
+foreach(level ${HWVX_LEVELS})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${level})
+    string(REGEX REPLACE "^.*/([^/]*)$" "\\1" name "${level}")
+    file(READ ${level} hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+    string(APPEND HWVX_LEVEL_H "static const unsigned char s_level${i}[] = { ${hex} };\n")
+    string(APPEND HWVX_LEVEL_TAB "    { \"${name}\", s_level${i}, sizeof(s_level${i}) },\n")
+    math(EXPR i "${i} + 1")
+endforeach()
+file(WRITE ${HWVX_GEN_DIR}/level_data.h.new
+    "${HWVX_LEVEL_H}static const struct {\n    const char *file;\n    const unsigned char *data;\n    unsigned size;\n} s_shipped[] = {\n${HWVX_LEVEL_TAB}    { \"\", 0, 0 },\n};\n")
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/level_data.h.new ${HWVX_GEN_DIR}/level_data.h)
+unset(hex)
 include_directories(${HWVX_GEN_DIR})
 
 # Compressed audio for mods (src/audiodec over src/third_party's dr_wav/dr_flac/

@@ -342,6 +342,23 @@ static const char *WorldName(s32 p, s32 w) {
     return GETP(GETP(ps->levels)[w].world);
 }
 
+/* What the title screen starts by itself: a race the level maker asked for, else HWVX_START (once). */
+static char s_next[160];
+
+static const char *What(void) {
+    return s_next[0] ? s_next : SDL_getenv("HWVX_START");
+}
+
+/* From a level: to the menus, and straight on to `what` (as HWVX_START has it). */
+void Port_StartNext(const char *what) {
+    SDL_strlcpy(s_next, what, sizeof(s_next));
+    if (StateManager_CurrState() == 5) {
+        ExitStateGamePlay(2);
+    } else {
+        StateManager_QueueChange(2);
+    }
+}
+
 /* HWVX_START is set: the game manager skips its steps' screens (the
  * press-start and memory card screens), loading what they would. */
 int Port_StartSkipsIntro(void) {
@@ -395,9 +412,9 @@ void Port_StartHeartbeat(void) {
  * player 0 as they open) and has reset the choices. */
 int Port_StartTitle(void *script) {
     static int done;
-    const char *e = SDL_getenv("HWVX_START");
+    const char *e = What();
 
-    if (done || e == NULL || *e == 0 || script == NULL) {
+    if ((done && !s_next[0]) || e == NULL || *e == 0 || script == NULL) {
         return 0;
     }
     done = 1;
@@ -418,7 +435,8 @@ void Port_StartTitleLate(void) {
 
 /* 1 if a screen was created, or a race queued. */
 static int StartTitle(void *script) {
-    const char *e = SDL_getenv("HWVX_START");
+    char what[sizeof(s_next)];
+    const char *e = SDL_strcmp(What(), s_next) == 0 ? what : What();
     char mode[16], world[64] = "0", modeName[16] = "joyride";
     const char *args, *name;
     s32 car = 0, item = 0, players = 1, w, p, gadgets = -1, opponents = -1;
@@ -426,6 +444,8 @@ static int StartTitle(void *script) {
     Found f;
     size_t len, m;
 
+    SDL_strlcpy(what, s_next, sizeof(what));
+    s_next[0] = 0;
     args = SDL_strchr(e, ':');
     len = args != NULL ? (size_t)(args - e) : SDL_strlen(e);
     SDL_strlcpy(mode, e, len + 1 < sizeof(mode) ? len + 1 : sizeof(mode));

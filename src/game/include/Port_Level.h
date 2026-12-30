@@ -30,6 +30,10 @@ void Port_LevelTakeOut(void *worldPack);
 /* The level applied now: its id and file (NULL: none). */
 const char *Port_LevelCurrent(const char **path);
 
+/* The world pack a level borrows its mode's screens from ("modeWorld"), NULL without one. */
+struct World;
+struct World *Port_LevelModeWorld(void);
+
 /* HWVX_TESTDRIVE=1 (the editor's test drive): StateManager_GotoState's
  * change; once a race was on, leaving it for the menus quits the game. */
 void Port_LevelStateChanged(int from, int to);
@@ -39,6 +43,8 @@ int Port_LevelState(void);
 /* ActionVehicleChangeControl: a car's control locked or unlocked (human:
  * the player's); logs when the player can first drive. */
 void Port_LevelControl(int locked, int human);
+/* testing (HWVX_SCRIPT_LOG): a trigger's actions were queued */
+void Port_LevelTriggerFired(const void *trigger, int type, int elseActions);
 
 /* ActionLoadInterfacePack, ActionPlayInterfacePack: the game-owned copy of an interface
  * pack name (a level's parameter lists go with the level; the slots keep the pointer).

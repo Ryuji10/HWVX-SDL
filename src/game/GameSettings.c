@@ -4,6 +4,7 @@
 #include "Port_BattleAI.h"
 #include "Port_Content.h"
 #include "Port_Collect.h"
+#include "Port_OwnLevels.h"
 #include "Port_BattleItems.h"
 #include "Port_Saves.h"
 #include "CarA.h"
@@ -174,6 +175,7 @@ void GameSetting_Init(void) {
         Port_ContentInit();
         Port_ContentBindGameData(g_HotWheelsGameData.cars, g_HotWheelsGameData.tracks, g_HotWheelsGameData.items);
         Port_ContentFromGameData();
+        Port_OwnLevelsNew();
         Port_CollectNew();          /* no hidden pickup found yet (Port_Collect.h) */
         break;
     case 1:
@@ -734,6 +736,9 @@ done:
         }
         break;
     case 0x65:
+        if (type == 0 && !Port_OwnLevelOpen(arg)) {     /* port: the port's own levels aren't played online */
+            return 0;
+        }
         if (GameSettings_IsCheatEnabled(3) || (Port_OnlineActive() && StateManager_CurrState() != 5)) {   /* port: as for cars */
             return type == 0 && Port_ContentReserved(PORT_CONTENT_TRACK, arg) ? 0 : 1;   /* port: not a reserved number's "?" */
         }
@@ -2173,6 +2178,7 @@ u8 GameSettings_SaveGame(void) {
     g_bRefreshMC_FileInfo = 1;
     if (g_codeVariables.mcResults[0]) {
         s_portSaveIndex = 1;   /* port: a save goes to slot 0 */
+        Port_OwnLevelsSaved(g_saveFileName);
         Port_CollectSaved(g_saveFileName);
     }
     return g_codeVariables.mcResults[0];
@@ -2239,6 +2245,7 @@ static HotWheelsGameData s_portOnlineSaved;
 void GameSettings_PortOnlineBegin(void) {
     s_portOnlineSaved = g_HotWheelsGameData;
     Port_ContentStash(0);   /* and the entries past its arrays */
+    Port_OwnLevelsStash(0);
     Port_CollectStash(0);   /* and the hidden pickups found */
 }
 
@@ -2246,6 +2253,7 @@ void GameSettings_PortOnlineEnd(void) {
     g_HotWheelsGameData = s_portOnlineSaved;
     Port_ContentFromGameData();
     Port_ContentStash(1);
+    Port_OwnLevelsStash(1);
     Port_CollectStash(1);
     s_portUnlocked = 0;
 }
@@ -2352,6 +2360,7 @@ u8 GameSettings_LoadGame(void) {
          * the id of); an item it doesn't have is none */
         Port_ContentFromGameData();
         Port_ContentLoadKept(GameSettings_PortKept(slot));
+        Port_OwnLevelsLoaded(saved->settings.slots[slot].name);
         Port_CollectLoaded(saved->settings.slots[slot].name);   /* and the hidden pickups found (Port_Collect.h) */
         if (g_HotWheelsGameData.vehicle < -1 || g_HotWheelsGameData.vehicle >= (s32)Port_ContentCount(PORT_CONTENT_CAR) ||
             (g_HotWheelsGameData.vehicle >= 0 && Port_ContentReserved(PORT_CONTENT_CAR, (u32)g_HotWheelsGameData.vehicle))) {

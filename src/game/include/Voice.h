@@ -32,6 +32,10 @@ enum {
 #define VOICE_OWNER_FREED 0xFE  /* stopped by the game, or by the DSP */
 #define VOICE_OWNER_STOLEN 0xFD /* taken back by AX for a higher priority voice */
 
+/* port: sound effects loaded at once. The original has 0xFE; a free-roam world with a mode's screens
+ * from another level beside it (Port_Level.c, modeWorld) has more, and one more wrote past the list. */
+#define PORT_NUM_SFX 1024
+
 /* A sample as Voice_.c plays it: a sound effect (g_sound), also the start of
  * a MIDI instrument. CreateSFX_ copies it to ARAM. */
 typedef struct SFX {

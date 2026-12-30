@@ -879,6 +879,7 @@ dependencies = [
  "egui-winit",
  "egui_glow",
  "egui_system_font_provider",
+ "glow",
  "glutin",
  "glutin-winit",
  "image",
@@ -1585,9 +1586,10 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hwvx-browser"
-version = "0.2.2"
+version = "0.3.4"
 dependencies = [
  "eframe",
+ "egui",
  "libc",
  "libloading",
  "png",

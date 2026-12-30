@@ -605,7 +605,7 @@ static void StartLevel(Thing *car) {
             if (c.y < s_lowestY) {
                 s_lowestY = c.y;
             }
-            if (NavHolder_GetTotalNavPoints() == 0 && PSVECSquareDistance(&c, &car->pos) < best) {
+            if (s_kind != KIND_ROUTE && NavHolder_GetTotalNavPoints() == 0 && PSVECSquareDistance(&c, &car->pos) < best) {
                 best = PSVECSquareDistance(&c, &car->pos);
                 s_goalIndex = (s32)i - 1;   /* the tour starts at the nearest quadrant */
             }

@@ -300,11 +300,8 @@ impl Browser {
                 });
             }
             if let Some(l) = level {
-                if ui.button("Open in Level tab").clicked() {
-                    let d = l.display().to_string();
-                    self.open_level(&d);
-                    self.level.tab = true;
-                    self.content.tab = false;
+                if ui.button("Open in the level editor").clicked() {
+                    self.open_project(false, l);
                 }
                 let busy = self.content.tracks.building.is_some();
                 if ui.add_enabled(!busy, egui::Button::new("Compile")).on_hover_text("the level into the mod folder now").clicked() {

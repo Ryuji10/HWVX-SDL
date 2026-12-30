@@ -60,6 +60,7 @@
 #include "Port_Content.h"
 #include "Port_Mods.h"
 #include "Port_Level.h"
+#include "Port_OwnLevels.h"
 #include "ThingManager.h"
 #include "jsonc.h"
 
@@ -91,6 +92,7 @@ static struct {
     u32 origNumTriggers;
     u8 *triggers;       /* the table the pack has now */
     u32 numTriggers;
+    u32 numKept;        /* the first of them: the base's, kept */
     u32 origTimers, origNumTimers, origVariables, origNumVariables;
     u32 *timers, *variables;
     u32 numTimerSlots, numVariableSlots;    /* the entries of timers/variables */
@@ -732,12 +734,21 @@ static int TypedAt(const u8 *p, char rec) {
         return 0;
     }
     if (rec == 'R' || rec == 'T') {
-        /* a slot of the variable or timer table the game will have */
+        /* a slot of the variable or timer table the game will have, or of the world's own: a
+         * level with counters or clocks of its own gets a new table whose first slots are copies
+         * of the world's, and a link to one of the world's leads to the world's slot, which
+         * holds the same record for as long as the world is loaded (a level's trigger naming
+         * the world's counter was refused whenever the level had counters too) */
         const u8 *tab = rec == 'R' ? (s_lv.variables != NULL ? (const u8 *)s_lv.variables
                                                              : (const u8 *)GETP(s_lv.world->variables))
                                    : (s_lv.timers != NULL ? (const u8 *)s_lv.timers : (const u8 *)GETP(s_lv.world->timers));
         u32 n = rec == 'R' ? s_lv.numVariableSlots : s_lv.numTimerSlots;
+        const u8 *own = Port_HandleToPtr(rec == 'R' ? s_lv.origVariables : s_lv.origTimers);
+        u32 numOwn = rec == 'R' ? s_lv.origNumVariables : s_lv.origNumTimers;
 
+        if (own != NULL && p >= own && p < own + (u64)numOwn * 4 && ((p - own) & 3) == 0) {
+            return 1;
+        }
         return tab != NULL && p >= tab && p < tab + (u64)n * 4 && ((p - tab) & 3) == 0;
     }
     if (rec == 'v') {
@@ -1434,6 +1445,11 @@ static int ModeLoad(const char *world, char *err, size_t errSize) {
 static int ModeParamHandle(u32 h) {
     return s_mode.pack != NULL && h != 0 && InBlob(s_mode.pack, Port_HandleToPtr(h), 4) &&
            SDL_bsearch(&h, s_mode.handles, s_mode.numHandles, 4, CmpU32) != NULL;
+}
+
+/* The World of the mode's screens' pack (its cars, for one), NULL without one. */
+World *Port_LevelModeWorld(void) {
+    return s_mode.pack != NULL ? (World *)GETP(s_mode.pack->base) : NULL;
 }
 
 /* ---- the things of grown arrays ---------------------------------------------- */
@@ -3093,6 +3109,7 @@ static int ApplyDoc(DataPack *pack, const JsonNode *doc, char *err, size_t errSi
 
     /* the trigger table: the kept base triggers (copies), then the level's */
     s_lv.numTriggers = numKeep + numTrig;
+    s_lv.numKept = numKeep;
     s_lv.triggers = Alloc((size_t)s_lv.numTriggers * TRIGGER_SIZE + 4);
     if (s_lv.triggers == NULL) {
         Fail(err, errSize, "out of memory");
@@ -3390,9 +3407,9 @@ done:
     return ok;
 }
 
-static int ApplyFileDoc(DataPack *pack, const char *path, const char *world, char *err, size_t errSize);
+static int ApplyFileDoc(DataPack *pack, const char *path, char *text, const char *world, char *err, size_t errSize);
 
-static int ApplyFile(DataPack *pack, const char *path, const char *world, char *err, size_t errSize) {
+static int ApplyFile(DataPack *pack, const char *path, char *text, const char *world, char *err, size_t errSize) {
     int ok;
 
     /* the mode's screens stay through the undoing: the editor applies the level again on
@@ -3400,23 +3417,25 @@ static int ApplyFile(DataPack *pack, const char *path, const char *world, char *
     s_modeKeep = 1;
     Unapply();
     s_modeKeep = 0;
-    ok = ApplyFileDoc(pack, path, world, err, errSize);
+    ok = ApplyFileDoc(pack, path, text, world, err, errSize);
     if (s_lv.pack == NULL) {
         ModeRelease();  /* (none applied) */
     }
     return ok;
 }
 
-static int ApplyFileDoc(DataPack *pack, const char *path, const char *world, char *err, size_t errSize) {
-    size_t len = 0;
-    char *text, perr[160];
+/* text: the file's, or NULL to read it from `path`. */
+static int ApplyFileDoc(DataPack *pack, const char *path, char *text, const char *world, char *err, size_t errSize) {
+    size_t len = text != NULL ? SDL_strlen(text) : 0;
+    char perr[160];
     JsonNode *doc;
     int ok;
 
     if (pack == NULL) {
+        SDL_free(text);
         return Fail(err, errSize, "no world pack");
     }
-    if ((text = SDL_LoadFile(path, &len)) == NULL) {
+    if (text == NULL && (text = SDL_LoadFile(path, &len)) == NULL) {
         return Fail(err, errSize, "%s: %s", path, SDL_GetError());
     }
     doc = Json_Parse(text, len, perr, sizeof(perr));
@@ -3441,17 +3460,29 @@ static int ApplyFileDoc(DataPack *pack, const char *path, const char *world, cha
 int Port_LevelApply(void *worldPack, const char *world, const char *path, char *err, size_t errSize) {
     /* world: the world pack's archive; a level made for another world is
      * refused (its links would walk that world's records as its own) */
-    return ApplyFile(worldPack, path, world, err, errSize);
+    return ApplyFile(worldPack, path, NULL, world, err, errSize);
 }
 
 static void CheckList(void *worldPack, const char *world);
 
 void Port_LevelWorldLoaded(void *worldPack, const char *world, int track) {
     const char *env = SDL_getenv("HWVX_LEVEL");
-    char *path = NULL, id[256], err[256];
+    char *path = NULL, *text, id[256], err[256];
 
     Unapply();
     CheckList(worldPack, world);
+    if ((text = Port_OwnLevelText(track, worldPack)) != NULL) {     /* a challenge or arena of the port's own */
+        if (SDL_getenv("HWVX_LEVEL_DUMP") != NULL) {
+            SDL_SaveFile(SDL_getenv("HWVX_LEVEL_DUMP"), text, SDL_strlen(text));
+        }
+        if (ApplyFile(worldPack, "(own level)", text, world, err, sizeof(err))) {
+            Port_OwnLevelApplied(track);
+            Port_Log("level: %s applied to %s (track %d)", s_lv.id, world != NULL ? world : "?", track);
+        } else {
+            Port_Log("level: not applied: %s", err);
+        }
+        return;
+    }
     if (world != NULL && SDL_strncmp(world, "@mod", 4) == 0) {
         /* the level built into its own world pack (tools/xdl_level_pack.py): nothing to add */
         DataPack *pack = worldPack;
@@ -3491,7 +3522,7 @@ void Port_LevelWorldLoaded(void *worldPack, const char *world, int track) {
     if (path == NULL) {
         return;
     }
-    if (ApplyFile(worldPack, path, world, err, sizeof(err))) {
+    if (ApplyFile(worldPack, path, NULL, world, err, sizeof(err))) {
         Port_Log("level: %s applied to %s (track %d)", path, world != NULL ? world : "?", track);
     } else {
         Port_Log("level: not applied: %s", err);
@@ -3516,6 +3547,34 @@ static int TestDrive(void) {
  * transition, kept for an embedder (HWVX-Godot's host) to expose as a
  * property; -1/"" until the first transition. */
 static int s_lastState = -1;
+
+/* Testing, HWVX_SCRIPT_LOG=1: each trigger as its actions are queued, numbered as the level
+ * tools number them: "own 3" the level's fourth trigger (the order of its triggers list),
+ * "base 12" the thirteenth of the world's own that the level kept; a world without a level
+ * has only its own ("world 12"). */
+void Port_LevelTriggerFired(const void *trigger, int type, int elseActions) {
+    static int on = -1;
+    const u8 *t = trigger;
+    const char *part = elseActions ? " (its else-actions)" : "";
+
+    if (on < 0) {
+        on = SDL_getenv("HWVX_SCRIPT_LOG") != NULL;
+    }
+    if (!on) {
+        return;
+    }
+    if (s_lv.triggers != NULL && t >= s_lv.triggers && t < s_lv.triggers + (size_t)s_lv.numTriggers * TRIGGER_SIZE) {
+        u32 k = (u32)((size_t)(t - s_lv.triggers) / TRIGGER_SIZE);
+
+        if (k >= s_lv.numKept) {
+            Port_Log("script: fired own %u, type %d%s", (unsigned)(k - s_lv.numKept), type, part);
+        } else {
+            Port_Log("script: fired base %u, type %d%s", (unsigned)k, type, part);
+        }
+    } else {
+        Port_Log("script: fired a trigger of the world's, type %d%s", type, part);
+    }
+}
 
 int Port_LevelState(void) {
     return s_lastState;
@@ -3670,7 +3729,7 @@ static void CheckList(void *worldPack, const char *world) {
         if (*line == 0) {
             continue;
         }
-        if (ApplyFile(worldPack, line, world, err, sizeof(err))) {
+        if (ApplyFile(worldPack, line, NULL, world, err, sizeof(err))) {
             Port_Log("levelcheck: %s: applied", line);
         } else {
             Port_Log("levelcheck: %s: not applied: %s", line, err);

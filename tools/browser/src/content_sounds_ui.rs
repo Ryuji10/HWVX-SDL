@@ -255,7 +255,7 @@ impl Browser {
         );
     }
 
-    /// One base sound and its replacement: ▶ both, Replace…, ✕.
+    /// One base sound and its replacement: ▶ both, Replace…, ✖.
     fn snd_row(&mut self, ui: &mut egui::Ui, archive: &str, typ: u32, id: u32, s: &BaseSound, cur: Option<String>) -> Option<RowAction> {
         let mut out = None;
         ui.horizontal(|ui| {
@@ -280,7 +280,7 @@ impl Browser {
                     };
                     ui.label(format!("→ {f}")).on_hover_text(info.clone());
                     ui.label(egui::RichText::new(info.split("  ").next().unwrap_or("")).weak().small());
-                    if ui.small_button("✕").on_hover_text("the game's sound again").clicked() {
+                    if ui.small_button("✖").on_hover_text("the game's sound again").clicked() {
                         out = Some(RowAction::Clear);
                     }
                 }

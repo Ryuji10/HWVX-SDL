@@ -372,6 +372,13 @@ int Port_CollectEditing(void) {
     return on >= 0 ? on : g_port.collectEdit;
 }
 
+int Port_LevelMakerOn(void) {
+    static int env = -2;
+    int on = EnvIs(&env, "HWVX_LEVELMAKER", "1");
+
+    return on >= 0 ? on : g_port.levelMaker;
+}
+
 const char *Port_TexPackSetting(void) {
     return g_port.texPack;
 }
@@ -628,6 +635,10 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
             g_port.engineSounds = 1;
         } else if (SDL_strcmp(line, "enginesounds=original") == 0) {
             g_port.engineSounds = 0;
+        } else if (SDL_strcmp(line, "levelmaker=on") == 0) {
+            g_port.levelMaker = 1;
+        } else if (SDL_strcmp(line, "levelmaker=off") == 0) {
+            g_port.levelMaker = 0;
         } else if (SDL_strcmp(line, "collectedit=on") == 0) {
             g_port.collectEdit = 1;
         } else if (SDL_strcmp(line, "collectedit=off") == 0) {
@@ -679,7 +690,7 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
 }
 
 static void SaveConfig(int w, int h, int full) {
-    char *path = ConfigPath(), buf[768];
+    char *path = ConfigPath(), buf[1024];
     int n;
 
     if (path == NULL) {
@@ -692,7 +703,7 @@ static void SaveConfig(int w, int h, int full) {
                      "aniso=%d\ntexsharp=%s\nfpshud=%s\npctextures=%s\n"
                      "mainmenu=%s\nsplitlod=%s\nmovies=%s\nmousesteer=%s\norbitcam=%s\nsubsteps=%s\nfallfix=%s\n"
                      "drawdist=%s\nstereo=%s\nrenderer=%s\n"
-                     "resscale=%s\nresfilter=%s\nprompts=%s\ntexturepack=%s\nreflections=%s\ndiscord=%s\ncollectedit=%s\nenginesounds=%s\n",
+                     "resscale=%s\nresfilter=%s\nprompts=%s\ntexturepack=%s\nreflections=%s\ndiscord=%s\ncollectedit=%s\nlevelmaker=%s\nenginesounds=%s\n",
                      full, g_port.vsync, g_port.maxFps, g_port.gamma, g_port.fov,
                      g_port.aniso, g_port.texSharp ? "on" : "off", g_port.fpsHud ? "on" : "off",
                      g_port.pcTexturesPC ? "pc" : "gc", g_port.originalMainMenu ? "original" : "port",
@@ -709,6 +720,7 @@ static void SaveConfig(int w, int h, int full) {
                      g_port.resNearest ? "nearest" : "linear",
                      Port_PromptsName(g_port.prompts), g_port.texPack,
                      s_reflectNames[Port_ReflectSaved()], g_port.discord ? "on" : "off", g_port.collectEdit ? "on" : "off",
+                     g_port.levelMaker ? "on" : "off",
                      g_port.engineSounds ? "new" : "original");
     if (!SDL_SaveFile(path, buf, (size_t)n)) {
         Port_Log("graphics.cfg: %s", SDL_GetError());

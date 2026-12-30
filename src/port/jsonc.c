@@ -369,11 +369,11 @@ void Json_Free(JsonNode *node) {
 
 const JsonNode *Json_Get(const JsonNode *obj, const char *key) {
     const JsonNode *n;
-    if (obj == NULL || obj->type != JSON_OBJECT) {
+    if (obj == NULL || obj->type != JSON_OBJECT || key == NULL) {
         return NULL;
     }
     for (n = obj->child; n != NULL; n = n->next) {
-        if (SDL_strcmp(n->key, key) == 0) {
+        if (n->key != NULL && SDL_strcmp(n->key, key) == 0) {
             return n;
         }
     }

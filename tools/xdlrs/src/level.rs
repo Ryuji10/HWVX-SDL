@@ -2566,7 +2566,7 @@ pub fn base_project(env: &Env, world: &str, data: &Path, cache: &Path) -> Result
     if made() {
         return Ok(proj); // (the other one made it meanwhile)
     }
-    let Some(exe) = exe else { return Err(lerr("hwvx-x not found (target/release/hwvx-x)")) };
+    let Some(exe) = exe else { return Err(lerr("the helper program hwvx-x is missing (it belongs in the editor's folder, beside hwvx-browser)")) };
     let ext = out.join("extract").join(&name);
     let ep = ext.parent().unwrap();
     if ep.exists() {

@@ -522,6 +522,24 @@ s32 InterfaceManager_Create(InterfaceHeader *header, Player *owner, void (*callb
             SETP(iface->selected, slot);
         }
     }
+    /* port: testing, HWVX_SCRIPT_LOG: the places this screen has for a level's own numbers and
+     * texts, by the id a clock (WorldTimer.type), a counter (WorldVariable.id) or an objective
+     * (WorldObjectiveInfo.id) is found by */
+    if (getenv("HWVX_SCRIPT_LOG") != NULL) {
+        char line[400] = "";
+        size_t n = 0;
+
+        for (i = 0; i < iface->count && n + 24 < sizeof(line); i++) {
+            slot = &GETP(iface->objects)[i];
+            if (slot->role == 50 || slot->role == 51 || slot->role == 0x34) {
+                n += (size_t)snprintf(line + n, sizeof(line) - n, " %s %u", slot->role == 50 ? "clock" : slot->role == 51 ? "counter" : "objective",
+                                          (unsigned)GETP(slot->def)->id);
+            }
+        }
+        if (n > 0) {
+            Port_Log("script: screen %u%s has places for:%s", hdr->id, owner != NULL ? " (the HUD)" : "", line);
+        }
+    }
     for (i = 0, iface->numVars = 0; i < GETP(hdr->vars)->count && i < 30; i++, iface->numVars++) {
         switch (GETP(GETP(hdr->vars)->vars)[i].type) {
         case 0:

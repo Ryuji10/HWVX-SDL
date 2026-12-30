@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>   /* port: Port_TriggerDump */
 #include "common.h"
 #include "Port_Online.h"
+#include "Port_Level.h"   /* Port_LevelTriggerFired */
 #include "CarA.h"
 #include "World.h"
 #include "Trigger.h"
@@ -89,6 +90,7 @@ static inline u32 Trigger_QueueActions(TriggerAction *actions, u32 count) {
  * actions; once none of them can run again it is done. */
 static inline void Trigger_FireEvent(Trigger *trigger) {
     if (TriggerCheckConditions(trigger->mode, trigger->numConditions, trigger->conditions.h)) {
+        Port_LevelTriggerFired(trigger, (int)trigger->type, 0);   /* port: tests */
         if (Trigger_QueueActions(GETP(trigger->actions), trigger->numActions) == 0) {
             trigger->state = TRIGGER_STATE_DONE;
         }
@@ -460,6 +462,8 @@ void Trigger_Heartbeat(void) {
                     trigger = TRIGGER_LISTS[type][i];
                     if (TriggerCheckConditions(trigger->mode, trigger->numConditions, trigger->conditions.h)) {
                         trigger = TRIGGER_LISTS[type][i];
+                        Port_LevelTriggerFired(trigger, (int)trigger->type,
+                                               trigger->type == TRIGGER_PLAYER_VEHICLE_IN_AIR && GETP(trigger->param)[2] == 0);   /* port: tests */
                         if (trigger->type == TRIGGER_PLAYER_VEHICLE_IN_AIR && GETP(trigger->param)[2] == 0) {
                             actions = Trigger_QueueActions(GETP(trigger->elseActions), trigger->numElseActions);
                         } else {

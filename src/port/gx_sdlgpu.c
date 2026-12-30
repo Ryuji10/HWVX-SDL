@@ -158,7 +158,7 @@ static struct {
     SDL_GPUTransferBuffer *tb;
     u32 size;
     SDL_GPUFence *fence;
-    int w, h;
+    int w, h, pitch;        /* pitch: pixels a row in tb, w or more */
 } s_grab[GXR_GRAB_SLOTS];
 
 /* Grows *p (elements of size elem) to hold at least need. */
@@ -176,11 +176,36 @@ static void Grow(void **p, u32 *cap, u32 need, size_t elem) {
     }
 }
 
+/* An SDL_GPU call that can't fail in a working game has failed. Mostly that is the device
+ * taken away (Windows restarted the graphics driver, another program upset it): said as that
+ * and ended as that (Port_DeviceLost, runlog.c), not as a crash. Anything else is a bug. */
+static void Failed(const char *what) __attribute__((noreturn));
+static void Failed(const char *what) {
+    const char *e = SDL_GetError();
+
+    if (Port_DeviceLostError(e)) {
+        Port_DeviceLost(what, e);
+    }
+    Port_Fatal("%s failed: %s", what, e);
+}
+
+/* The same for a failure the game shrugs off (a frame not shown): only a lost device ends it. */
+static void Shrug(const char *what) {
+    const char *e = SDL_GetError();
+
+    if (Port_DeviceLostError(e)) {
+        Port_DeviceLost(what, e);
+    }
+    Port_Log("%s failed: %s", what, e);
+}
+
+static int s_testLost;      /* HWVX_TEST_DEVICELOST: presents left before a pretended loss */
+
 static SDL_GPUCommandBuffer *Cmd(void) {
     if (s.cmd == NULL) {
         s.cmd = SDL_AcquireGPUCommandBuffer(s.dev);
         if (s.cmd == NULL) {
-            Port_Fatal("SDL_AcquireGPUCommandBuffer failed: %s", SDL_GetError());
+            Failed("SDL_AcquireGPUCommandBuffer");
         }
         s.tbufUsed = s.vbufUsed = 0;   /* the first batch cycles them (CopyPass) */
     }
@@ -222,6 +247,23 @@ static int GPU_Open(void) {
     s.swapFmt = SDL_GetGPUSwapchainTextureFormat(s.dev, g_port.window);
     s.vsyncApplied = -1;
     Port_Log("SDL_GPU driver %s%s", SDL_GetGPUDeviceDriver(s.dev), debug ? " (debug)" : "");
+    {
+        /* the card and its driver, for the run's log (runlog.c): what a crash report needs first */
+        SDL_PropertiesID props = SDL_GetGPUDeviceProperties(s.dev);
+        const char *name = SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_NAME_STRING, NULL);
+        const char *drv = SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, NULL);
+        const char *ver = SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, NULL);
+        const char *e = SDL_getenv("HWVX_TEST_DEVICELOST");
+
+        if (ver == NULL) {
+            ver = SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, NULL);
+        }
+        if (name != NULL) {
+            Port_Log("graphics: %s%s%s%s%s", name, drv != NULL ? ", driver " : "", drv != NULL ? drv : "",
+                     ver != NULL ? " " : "", ver != NULL ? ver : "");
+        }
+        s_testLost = e != NULL ? SDL_atoi(e) : 0;
+    }
     return 1;
 }
 
@@ -282,7 +324,7 @@ static SDL_GPUShader *Shader(const u8 *spv, size_t spvSize, const char *msl, con
     }
     sh = SDL_CreateGPUShader(s.dev, &ci);
     if (sh == NULL) {
-        Port_Fatal("SDL_CreateGPUShader failed: %s", SDL_GetError());
+        Failed("SDL_CreateGPUShader");
     }
     return sh;
 }
@@ -306,6 +348,9 @@ static SDL_GPUTexture *CreateTexture(SDL_GPUTextureFormat fmt, SDL_GPUTextureUsa
     ci.sample_count = SDL_GPU_SAMPLECOUNT_1;
     t = SDL_CreateGPUTexture(s.dev, &ci);
     if (t == NULL) {
+        if (Port_DeviceLostError(SDL_GetError())) {
+            Port_DeviceLost("SDL_CreateGPUTexture", SDL_GetError());
+        }
         Port_Log("SDL_CreateGPUTexture %dx%d failed: %s", w, h, SDL_GetError());
     }
     return t;
@@ -402,7 +447,7 @@ static void GPU_Init(int efbW, int efbH) {
         }
         s.meshConst = StaticBuffer(SDL_GPU_BUFFERUSAGE_VERTEX, consts, sizeof(consts));
         if (s.meshConst == NULL) {
-            Port_Fatal("SDL_CreateGPUBuffer failed: %s", SDL_GetError());
+            Failed("SDL_CreateGPUBuffer");
         }
     }
 
@@ -547,7 +592,7 @@ static SDL_GPUSampler *GetSampler(const GXSampler *sm) {
     s.samplers[s.nSamplers].key = key;
     s.samplers[s.nSamplers].s = SDL_CreateGPUSampler(s.dev, &ci);
     if (s.samplers[s.nSamplers].s == NULL) {
-        Port_Fatal("SDL_CreateGPUSampler failed: %s", SDL_GetError());
+        Failed("SDL_CreateGPUSampler");
     }
     return s.samplers[s.nSamplers++].s;
 }
@@ -690,7 +735,7 @@ static SDL_GPUGraphicsPipeline *CreatePipeline(u32 key) {
     ci.target_info.has_depth_stencil_target = true;
     p = SDL_CreateGPUGraphicsPipeline(s.dev, &ci);
     if (p == NULL) {
-        Port_Fatal("SDL_CreateGPUGraphicsPipeline failed: %s", SDL_GetError());
+        Failed("SDL_CreateGPUGraphicsPipeline");
     }
     return p;
 }
@@ -805,6 +850,9 @@ static void CopyPass(SDL_GPUCommandBuffer *cmd) {
         ci.size = need;
         tb = SDL_CreateGPUTransferBuffer(s.dev, &ci);
         if (tb == NULL) {
+            if (Port_DeviceLostError(SDL_GetError())) {
+                Port_DeviceLost("SDL_CreateGPUTransferBuffer", SDL_GetError());
+            }
             Port_Fatal("SDL_CreateGPUTransferBuffer (%u bytes) failed: %s", need, SDL_GetError());
         }
     } else {
@@ -820,13 +868,13 @@ static void CopyPass(SDL_GPUCommandBuffer *cmd) {
             ci.size = s.tbufSize;
             s.tbuf = tb = SDL_CreateGPUTransferBuffer(s.dev, &ci);
             if (s.tbuf == NULL) {
-                Port_Fatal("SDL_CreateGPUTransferBuffer failed: %s", SDL_GetError());
+                Failed("SDL_CreateGPUTransferBuffer");
             }
         }
     }
     map = SDL_MapGPUTransferBuffer(s.dev, tb, cycle);
     if (map == NULL) {
-        Port_Fatal("SDL_MapGPUTransferBuffer failed: %s", SDL_GetError());
+        Failed("SDL_MapGPUTransferBuffer");
     }
     if (tb == s.tbuf) {
         NoteMapped(map);
@@ -870,7 +918,7 @@ static void CopyPass(SDL_GPUCommandBuffer *cmd) {
             ci.size = s.vbufSize;
             s.vbuf = SDL_CreateGPUBuffer(s.dev, &ci);
             if (s.vbuf == NULL) {
-                Port_Fatal("SDL_CreateGPUBuffer failed: %s", SDL_GetError());
+                Failed("SDL_CreateGPUBuffer");
             }
         }
         dst.buffer = s.vbuf;
@@ -1222,14 +1270,14 @@ static void GPU_CopyDisp(const int src[4]) {
             ok = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, g_port.window, &s.swapTex, &s.swapW, &s.swapH);
             Port_InterruptWindowEnd();
             if (!ok) {
-                Port_Log("SDL_WaitAndAcquireGPUSwapchainTexture failed: %s", SDL_GetError());
+                Shrug("SDL_WaitAndAcquireGPUSwapchainTexture");
             }
         } else {
             /* VSync off: no wait for the display, so no window for the audio
              * thread either. */
             ok = SDL_AcquireGPUSwapchainTexture(cmd, g_port.window, &s.swapTex, &s.swapW, &s.swapH);
             if (!ok) {
-                Port_Log("SDL_AcquireGPUSwapchainTexture failed: %s", SDL_GetError());
+                Shrug("SDL_AcquireGPUSwapchainTexture");
             }
         }
         if (s.swapTex == NULL) {   /* minimized */
@@ -1322,6 +1370,9 @@ static int GPU_ReadEFB(u8 *rgba) {
     /* submits the frame so far (and presents it, if a display copy already
      * ran this frame) */
     fence = SDL_SubmitGPUCommandBufferAndAcquireFence(s.cmd);
+    if (fence == NULL) {
+        Shrug("SDL_SubmitGPUCommandBufferAndAcquireFence");
+    }
     s.cmd = NULL;
     s.swapTex = NULL;
     if (fence != NULL) {
@@ -1342,7 +1393,12 @@ static int GPU_GrabStart(int slot) {
     SDL_GPUTextureRegion src;
     SDL_GPUTextureTransferInfo dst;
     SDL_GPUCopyPass *cp;
-    u32 size = (u32)s.efbW * (u32)s.efbH * 4;
+    /* rows of a multiple of 256 bytes, what Direct3D 12 copies straight into the buffer. Any
+     * other length goes through a buffer of SDL's own, copied into ours only when a later
+     * submit finds the command buffer done, so after the fence GrabFetch asks: the frame read
+     * was the one before, with its rows askew after a resize, and for good in a still scene. */
+    u32 pitch = ((u32)s.efbW + 63u) & ~63u;
+    u32 size = pitch * (u32)s.efbH * 4;
 
     if (slot < 0 || slot >= GXR_GRAB_SLOTS || s_grab[slot].fence != NULL) {
         return 0;
@@ -1370,17 +1426,21 @@ static int GPU_GrabStart(int slot) {
     src.h = (u32)s.efbH;
     src.d = 1;
     dst.transfer_buffer = s_grab[slot].tb;
-    dst.pixels_per_row = (u32)s.efbW;
+    dst.pixels_per_row = pitch;
     dst.rows_per_layer = (u32)s.efbH;
     cp = SDL_BeginGPUCopyPass(Cmd());
     SDL_DownloadFromGPUTexture(cp, &src, &dst);
     SDL_EndGPUCopyPass(cp);
     /* submitted now, as GPU_ReadEFB does, but not waited for */
     s_grab[slot].fence = SDL_SubmitGPUCommandBufferAndAcquireFence(s.cmd);
+    if (s_grab[slot].fence == NULL) {
+        Shrug("SDL_SubmitGPUCommandBufferAndAcquireFence");
+    }
     s.cmd = NULL;
     s.swapTex = NULL;
     s_grab[slot].w = s.efbW;
     s_grab[slot].h = s.efbH;
+    s_grab[slot].pitch = (int)pitch;
     return s_grab[slot].fence != NULL;
 }
 
@@ -1399,18 +1459,28 @@ static int GPU_GrabFetch(int slot, u8 *dst, int stride, int maxW, int maxH, int 
         }
     } else if (!SDL_QueryGPUFence(s.dev, s_grab[slot].fence)) {
         return 0;
+    } else {
+        /* Finished, and still waited for (an instant: it is signalled). SDL keeps a submitted
+         * command buffer on its list until it sees that buffer's fence signalled, and it looks
+         * when a fence is waited for (Direct3D 12 also at a submit, Vulkan with a hidden window
+         * only then). A fence handed back before SDL has looked goes to its pool, the very next
+         * submit takes it out and resets it, and the old command buffer then never reads as
+         * finished: SDL keeps it for good, with its descriptor heaps, its uniform buffers and
+         * every texture it drew with. One per frame the 3D view showed: the memory the editor's
+         * 3D view lost until the graphics driver gave up. */
+        SDL_WaitForGPUFences(s.dev, true, &s_grab[slot].fence, 1);
     }
     SDL_ReleaseGPUFence(s.dev, s_grab[slot].fence);
     s_grab[slot].fence = NULL;
     if (s_grab[slot].w <= maxW && s_grab[slot].h <= maxH &&
         (map = SDL_MapGPUTransferBuffer(s.dev, s_grab[slot].tb, false)) != NULL) {
-        size_t row = (size_t)s_grab[slot].w * 4;
+        size_t row = (size_t)s_grab[slot].w * 4, from = (size_t)s_grab[slot].pitch * 4;
 
-        if ((size_t)stride == row) {
+        if ((size_t)stride == row && from == row) {
             memcpy(dst, map, row * (size_t)s_grab[slot].h);
         } else {
             for (y = 0; y < s_grab[slot].h; y++) {
-                memcpy(dst + (size_t)y * (size_t)stride, map + (size_t)y * row, row);
+                memcpy(dst + (size_t)y * (size_t)stride, map + (size_t)y * from, row);
             }
         }
         SDL_UnmapGPUTransferBuffer(s.dev, s_grab[slot].tb);
@@ -1426,6 +1496,11 @@ static int GPU_Stencil(void) {
 }
 
 static void GPU_Present(void) {
+    if (s_testLost > 0 && --s_testLost == 0) {
+        /* HWVX_TEST_DEVICELOST=N: as Direct3D 12 says it when the driver is reset under the game */
+        Port_DeviceLost("HWVX_TEST_DEVICELOST", "Failed to create ID3D12CommandAllocator! The GPU will not respond to more "
+                                                "commands (0x887A0007)");
+    }
     Flush();
     if (s.cmd != NULL) {
         if (s.swapTex != NULL) {
@@ -1441,7 +1516,7 @@ static void GPU_Present(void) {
                     SDL_ReleaseGPUFence(s.dev, fence);
                 }
             } else             if (!SDL_SubmitGPUCommandBuffer(s.cmd)) {
-                Port_Log("SDL_SubmitGPUCommandBuffer failed: %s", SDL_GetError());
+                Shrug("SDL_SubmitGPUCommandBuffer");
             }
         } else {
             /* No swapchain image went out with this frame (the viewer's hidden
@@ -1455,6 +1530,9 @@ static void GPU_Present(void) {
              * frame late, which one frame's depth covers. */
             SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(s.cmd);
 
+            if (fence == NULL) {
+                Shrug("SDL_SubmitGPUCommandBufferAndAcquireFence");
+            }
             if (s.idleFence != NULL) {
                 SDL_WaitForGPUFences(s.dev, true, &s.idleFence, 1);
                 SDL_ReleaseGPUFence(s.dev, s.idleFence);

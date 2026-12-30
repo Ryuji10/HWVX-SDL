@@ -96,6 +96,7 @@ typedef struct XdlFile {
      * recorded for it: a pack that loads another (a missing reference,
      * DataGamePackLoad.c) can close the file it is being read from */
     int refs;
+    u8 saidBusy;            /* "another copy is writing it" is logged once, not per pack */
 } XdlFile;
 
 struct XdlPack {
@@ -318,7 +319,7 @@ void *Xdl_OpenFileIn(const char *name, int fmt, const char *sourcePath, const ch
     xf->want.sourceTime = info.modify_time;
     xf->want.settings = Settings();
     if (Xdl_Reading()) {
-        xf->io = SDL_IOFromFile(xf->path, "rb");
+        xf->io = Port_OpenShared(xf->path, 0, NULL);
         if (xf->io != NULL && !LoadIndex(xf, xf->io)) {
             Port_Log("xdl: %s is out of date, loading the source", xf->path);
             SDL_CloseIO(xf->io);
@@ -328,7 +329,7 @@ void *Xdl_OpenFileIn(const char *name, int fmt, const char *sourcePath, const ch
         }
     } else {
         /* writing only: what the file already holds isn't recorded again */
-        SDL_IOStream *io = SDL_IOFromFile(xf->path, "rb");
+        SDL_IOStream *io = Port_OpenShared(xf->path, 0, NULL);
 
         if (io != NULL) {
             LoadIndex(xf, io);
@@ -823,7 +824,7 @@ static void Adopt(XdlFile *xf, XdlFile *index) {
     index->toc = NULL;
     index->numSections = index->numToc = 0;
     if (Xdl_Reading() && xf->io == NULL) {
-        xf->io = SDL_IOFromFile(xf->path, "rb");
+        xf->io = Port_OpenShared(xf->path, 0, NULL);
     }
 }
 
@@ -835,20 +836,27 @@ static void WritePack(Rec *r) {
     XdlTocEntry *toc;
     XdlHeader h;
     u32 tocSection;
-    int i, fresh = 0;
+    int i, fresh = 0, busy = 0;
 
     SDL_zero(index);
     SDL_zero(w);
     index.want = xf->want;
     MakeDirs(xf->path);
-    w.io = SDL_IOFromFile(xf->path, "r+b");
-    if (w.io == NULL || !LoadIndex(&index, w.io)) {
-        if (w.io != NULL) {
-            SDL_CloseIO(w.io);
-        }
-        w.io = SDL_IOFromFile(xf->path, "w+b");
-        if (w.io == NULL) {
+    /* shared with this file's reader (xf->io, kept open) and with another copy of the game:
+     * Port_OpenShared. While another copy is writing it, this pack isn't cached this time. */
+    w.io = Port_OpenShared(xf->path, 1, &busy);
+    if (w.io == NULL) {
+        if (!busy || !xf->saidBusy) {
             Port_Log("xdl: can't write %s: %s", xf->path, SDL_GetError());
+        }
+        xf->saidBusy = (u8)(busy != 0);
+        return;
+    }
+    if (!LoadIndex(&index, w.io)) {
+        /* new, or from another version: started over */
+        if (!Port_TruncateIO(w.io)) {
+            Port_Log("xdl: can't write %s: %s", xf->path, SDL_GetError());
+            SDL_CloseIO(w.io);
             return;
         }
         fresh = 1;

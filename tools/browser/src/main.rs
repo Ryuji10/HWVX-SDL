@@ -21,6 +21,9 @@
 //!                [--audio SEARCH]                the Audio browser, searched (scripts)
 //!                [--extract-disc IMAGE [--extract-to DIR]]  File > Extract a disc… on IMAGE (DIR: extracting
 //!                                                at once; with --app-shot, shot 30% of the way)
+//!                [--page home|game|cars|worlds|level|mods|media|files] [--drop FILE]... [--install-to DIR]
+//!                                                a page; files as if dropped; the game's folder they go into
+//!                [--ui-renderer auto|opengl]     what draws the window (kept from the last time it failed)
 //!                [--new-level MODE[:WORLD]]      the New level dialog, its "on" list open (WORLD: that one picked)
 //!   hwvx-browser --level PROJECT_DIR [--check] [--drive SECS] [--save-mod OUT.xmod] [--data DIR]
 //!                                                headless: the level's check, a test drive (until
@@ -51,14 +54,19 @@ mod content_sounds_ui;
 mod content_tracks_ui;
 mod level_edit;
 mod level_ui;
+mod rules_ui;
 mod media_ui;
 mod movie_ui;
 mod audio_ui;
 mod menu_ui;
 mod extract_ui;
 mod world_ui;
+mod shell;
+mod drop_ui;
+mod game_ui;
 
 use eframe::egui;
+use shell::Page;
 use hwvx_browser::media::MediaReader;
 use media_ui::{MediaState, View, media_kind};
 use world_ui::WorldState;
@@ -122,6 +130,15 @@ struct Args {
     /// --extract-disc IMAGE [--extract-to DIR]: the Extract a disc window on it (extracting at once into DIR)
     extract_disc: Option<PathBuf>,
     extract_to: Option<PathBuf>,
+    /// --drop FILE (more than once: together), --page NAME (scripts)
+    drop: Vec<PathBuf>,
+    page: Option<Page>,
+    /// the game's folder dropped files go into, instead of the player's own
+    install_to: Option<PathBuf>,
+    /// --ui-renderer auto|opengl: what draws the window (not the 3D view)
+    ui_renderer: Option<String>,
+    /// started again by itself after its window could not be drawn: not once more
+    again: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -184,6 +201,14 @@ fn parse_args() -> Result<Args, String> {
             "--save-mod" => a.save_mod = Some(val()?.into()),
             "--extract-disc" => a.extract_disc = Some(val()?.into()),
             "--extract-to" => a.extract_to = Some(val()?.into()),
+            "--drop" => a.drop.push(val()?.into()),
+            "--install-to" => a.install_to = Some(val()?.into()),
+            "--ui-renderer" => a.ui_renderer = Some(val()?),
+            "--again" => a.again = true,
+            "--page" => {
+                let v = val()?;
+                a.page = Some(Page::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(&v)).ok_or("--page Home|Game|Cars|Worlds|Level|Mods|Media|Files")?);
+            }
             "-h" | "--help" => {
                 println!("{}", include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//!").trim_start_matches(' ')).collect::<Vec<_>>().join("\n"));
                 std::process::exit(0);
@@ -206,11 +231,54 @@ fn main() -> eframe::Result {
     if args.check || args.drive.is_some() || args.save_mod.is_some() {
         std::process::exit(headless(&args));
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1500.0, 860.0]).with_title("HWVX Editor").with_app_id("hwvx-browser"),
-        ..Default::default()
+    let pref = args.pref.clone().unwrap_or_else(hwvx_browser::resources::default_pref);
+    shell::crash_log(pref.clone());
+    let opengl = args.ui_renderer.clone().or_else(|| shell::window_drawing(&pref)).is_some_and(|r| r == "opengl");
+    // the window is drawn with what the system has newest; a graphics driver that refuses that, or
+    // gives up on it later, ended the editor without a word: it starts again with OpenGL
+    let a = args.clone();
+    let r = std::panic::catch_unwind(move || {
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_inner_size([1500.0, 860.0]).with_min_inner_size([900.0, 560.0]).with_drag_and_drop(true).with_title("HWVX Editor").with_app_id("hwvx-browser"),
+            renderer: if opengl { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu },
+            ..Default::default()
+        };
+        eframe::run_native("hwvx-browser", options, Box::new(move |cc| Ok(Box::new(Browser::new(a, cc.egui_ctx.clone())))))
+    });
+    let why = match r {
+        Ok(Ok(())) => return Ok(()),
+        Ok(Err(e)) => {
+            shell::write_log(&pref, &format!("the window: {e}"));
+            e.to_string()
+        }
+        Err(p) => p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "a fault".into()),
     };
-    eframe::run_native("hwvx-browser", options, Box::new(move |cc| Ok(Box::new(Browser::new(args, cc.egui_ctx.clone())))))
+    if args.app_shot.is_none() && !args.again {
+        if !opengl {
+            shell::set_window_drawing(&pref, "opengl");
+        }
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap_or_default());
+        c.args(std::env::args_os().skip(1)).arg("--again");
+        if !opengl {
+            c.args(["--ui-renderer", "opengl"]);
+        }
+        if c.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    say(&format!("The editor had to stop: {why}\n\nThe details are in {}.\nUnsaved level edits are offered back the next time it starts.", pref.join("editor-crash.log").display()));
+    std::process::exit(1);
+}
+
+/// The last words of a program whose window is gone.
+fn say(text: &str) {
+    eprintln!("hwvx-browser: {text}");
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("HWVX Editor").as_ptr(), MB_OK | MB_ICONERROR);
+    }
 }
 
 /// Windows: the console it was started from, if any, for its output (a windowed program has
@@ -318,6 +386,8 @@ enum Pending {
     Set { node: String, field: String },
     Camera,
     Shot,
+    /// a skin's menu picture, taken twice
+    MenuShot(u8),
     Frames,
     Pick,
     Textures(String),
@@ -542,11 +612,24 @@ struct Browser {
     /// the Media tab: movies (src/movie_ui.rs) and the Audio browser (src/audio_ui.rs)
     movies: movie_ui::MovieState,
     audio: audio_ui::AudioState,
+    perf: Perf,
+    /// the sections, messages and what keeps work safe (src/shell.rs)
+    shell: shell::Shell,
+    /// what the player added to the game, and the Cars page (src/game_ui.rs)
+    mine: game_ui::Mine,
+    /// files being dropped (src/drop_ui.rs)
+    drop: drop_ui::DropState,
+    /// a frame of the window stopped short (a bug): when, to give up if it keeps happening
+    slips: Vec<Instant>,
 }
 
 impl Browser {
     fn new(args: Args, ctx: egui::Context) -> Browser {
         let shot_dir = std::env::current_dir().unwrap_or_default();
+        shell::look(&ctx);
+        let pref = args.pref.clone().unwrap_or_else(hwvx_browser::resources::default_pref);
+        let game = hwvx_browser::resources::canonical(&args.game.clone().unwrap_or_else(default_game));
+        game_ui::empty_trash(pref.clone());
         let mut b = Browser {
             viewer: None,
             connecting: None,
@@ -592,12 +675,32 @@ impl Browser {
             content: Default::default(),
             movies: movie_ui::MovieState { script: args.movie.clone(), ..Default::default() },
             audio: Default::default(),
+            perf: Perf::default(),
+            shell: shell::Shell::new(&pref, &game, args.install_to.clone()),
+            mine: Default::default(),
+            drop: Default::default(),
+            slips: vec![],
             args,
             ctx,
         };
+        let page = b.args.page.unwrap_or(if b.args.world.is_some() {
+            Page::Worlds
+        } else if b.args.load.is_some() || b.args.select.is_some() {
+            Page::Files
+        } else if b.args.movie.is_some() || b.args.audio.is_some() {
+            Page::Media
+        } else {
+            Page::Home
+        });
+        b.go(page);
+        if b.args.again {
+            b.toast("The editor had to start again. If a level had unsaved edits, they are offered back on the Home page.", true);
+        }
+        let files = std::mem::take(&mut b.args.drop);
+        b.drop_files(files);
         if let Some(l) = b.args.level.clone() {
+            b.go(Page::Level);
             b.open_level(&l);
-            b.level.tab = true;
             b.level.skip_intro = b.args.quick_start;
             b.level.car = b.args.car.unwrap_or(0);
         }
@@ -616,6 +719,13 @@ impl Browser {
         if b.args.port.is_none() && b.args.data.is_none() {
             let pref = b.args.pref.clone().unwrap_or_else(hwvx_browser::resources::default_pref);
             b.args.data = hwvx_browser::data_dir::remembered(&pref);
+            if b.args.data.is_none()
+                && let Some(d) = hwvx_browser::data_dir::from_launcher()
+            {
+                // the one the game's launcher plays: no need to ask
+                b.toast(format!("Using the copy of the game your launcher plays ({}). File > Game data… changes it.", d.display()), false);
+                b.args.data = Some(d);
+            }
             if b.args.data.is_none() {
                 b.ask_for_data(None);
                 return b;
@@ -682,6 +792,8 @@ impl Browser {
                 self.request("packs", json!({}), Pending::Packs);
                 self.request("worlds", json!({}), Pending::Worlds);
                 self.request("status", json!({}), Pending::Camera);
+                self.worn_forgotten();
+                self.viewer_back();
             }
             // the data folder is wrong (moved, or a --data the game refuses): ask again, plainly
             Err(e) if self.args.port.is_none() && e.contains("Game data not found") => {
@@ -750,6 +862,7 @@ impl Browser {
                 match why {
                     Pending::Ground => self.ground_reply(None),
                     Pending::EditMove => self.edit_move_reply(None),
+                    Pending::MenuShot(_) => self.menu_shot(1, false),
                     _ => {}
                 }
             }
@@ -807,10 +920,15 @@ impl Browser {
         let replies = v.poll();
         let closed = v.closed.clone();
         if let Some(e) = closed {
-            // gone: nothing pending will be answered
+            // gone: nothing pending will be answered. How it ended, before it is let go of.
+            let ours = v.owns_game().then(|| (v.exit_status(), v.started));
+            let end = match ours {
+                Some((status, started)) => hwvx_browser::ended::classify(status, &self.pref_dir(), started),
+                None => hwvx_browser::ended::End::Unknown(e.clone()),
+            };
             self.viewer = None;
             self.drop_all_pending();
-            self.connect_error = Some(e);
+            self.viewer_lost(e, end);
             return;
         }
         let now = Instant::now();
@@ -848,6 +966,10 @@ impl Browser {
                 self.level_refused(&e);
                 continue;
             }
+            if let Pending::MenuShot(k) = why {
+                self.menu_shot(k, ok);
+                continue;
+            }
             if !ok {
                 let e = r.get("error").and_then(Value::as_str).unwrap_or("failed").to_string();
                 self.fail(e);
@@ -873,7 +995,10 @@ impl Browser {
                 }
                 Pending::Load => {
                     let pack = r["pack"].as_str().unwrap_or("").to_string();
-                    self.note(format!("loaded {pack}: {} nodes", r["numNodes"]));
+                    self.note(match self.shell.page {
+                        Page::Cars => String::new(),
+                        _ => format!("{pack} is open"),
+                    });
                     for p in &mut self.packs {
                         p.loaded = p.pack == pack || (p.loaded && p.type_name != r["type"].as_str().unwrap_or(""));
                     }
@@ -882,6 +1007,9 @@ impl Browser {
                     self.media.open = None;
                     self.media.view = View::Scene;
                     self.world.status = Value::Null; // (a pack shown alone: the world went)
+                    if self.shell.page == Page::Cars {
+                        self.cars_shown(); // (another car picked meanwhile)
+                    }
                     self.request("outline", json!({"pack": pack}), Pending::Outline(pack.clone()));
                     self.request("status", json!({}), Pending::Camera);
                 }
@@ -916,6 +1044,9 @@ impl Browser {
                     if let Some(w) = r.get("world") {
                         let w = w.clone();
                         self.world_status(&w);
+                        if let (Some(name), Some(c)) = (w["world"].as_str(), r.get("camera")) {
+                            self.world.cameras.insert(name.to_string(), c.clone());
+                        }
                     }
                     if let Some(f) = r.get("frames") {
                         self.preview.stats = f.clone();
@@ -944,10 +1075,19 @@ impl Browser {
                 Pending::Worlds => self.worlds_reply(r),
                 Pending::World => {
                     let w = r["world"].clone();
-                    self.note(format!("world {}: {} quadrants, loaded in {:.0} ms", w["name"].as_str().unwrap_or(""), w["quads"], w["loadMs"].as_f64().unwrap_or(0.0)));
+                    self.note(format!("{} is open ({:.0} ms)", self.world_name(w["world"].as_str().unwrap_or("")), w["loadMs"].as_f64().unwrap_or(0.0)));
+                    self.level.edit.base_world.clear(); // (the level is put on it again)
                     self.media.open = None;
                     self.media.view = View::Scene;
                     self.world_status(&w);
+                    // back where it was looked at last
+                    if let Some(c) = w["world"].as_str().and_then(|n| self.world.cameras.get(n)) {
+                        let mut to = json!({"mode": c["mode"], "yaw": c["yaw"], "pitch": c["pitch"], "distance": c["distance"], "target": c["target"], "speed": c["speed"]});
+                        if c["mode"] == "fly" {
+                            to["pos"] = c["pos"].clone();
+                        }
+                        self.request("camera", to, Pending::Camera);
+                    }
                     self.request("status", json!({}), Pending::Camera);
                 }
                 Pending::Pick => {
@@ -966,7 +1106,7 @@ impl Browser {
                 why @ (Pending::Textures(_) | Pending::Sounds(_) | Pending::Texture(_) | Pending::Sound(_) | Pending::Play(_)) => {
                     self.media_reply(why, r)
                 }
-                Pending::Ground | Pending::EditMove => {}
+                Pending::Ground | Pending::EditMove | Pending::MenuShot(_) => {}
                 Pending::Records(t) => {
                     self.level.edit.base.insert(t, r["records"].as_array().cloned().unwrap_or_default());
                 }
@@ -988,7 +1128,7 @@ impl Browser {
                 Pending::AddAt(kind) => self.add_at_reply(kind, r),
                 Pending::AddItem(pos, kind) => self.add_item_reply(pos, kind, r),
                 Pending::Lanes => self.lanes_reply(r),
-                Pending::Shot => self.note(format!("saved {} ({}x{})", r["path"].as_str().unwrap_or(""), r["width"], r["height"])),
+                Pending::Shot => self.toast(format!("Saved {}", r["path"].as_str().unwrap_or("")), false),
                 Pending::Quiet => {}
             }
         }
@@ -1053,7 +1193,7 @@ impl Browser {
         if let Some(name) = self.args.world.clone() {
             if !self.script_load_sent && !self.world.list.is_empty() {
                 self.script_load_sent = true;
-                self.world.tab_worlds = true;
+                self.go(Page::Worlds);
                 let e = self.world.list.iter().find(|w| w.name.eq_ignore_ascii_case(&name) || w.world.eq_ignore_ascii_case(&name)).cloned();
                 match e {
                     Some(e) => {
@@ -1089,7 +1229,7 @@ impl Browser {
             if !self.script_new_sent {
                 self.script_new_sent = true;
                 let (m, w) = nl.split_once(':').map_or((nl.as_str(), None), |(m, w)| (m, Some(w)));
-                self.level.tab = true;
+                self.go(Page::Level);
                 self.level.edit.new_requested = true;
                 self.level.edit.new_mode = m.to_string();
                 match w {
@@ -1187,54 +1327,72 @@ impl Browser {
 
     // ---- panels --------------------------------------------------------------------------------
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            match (&self.viewer, &self.connect_error) {
-                (Some(v), _) => {
-                    let h = &self.hello;
-                    ui.label(format!(
-                        "viewer 127.0.0.1:{}  ·  {} data  ·  {}  ·  protocol {}",
-                        v.port,
-                        h["release"].as_str().unwrap_or("?"),
-                        h["renderer"].as_str().unwrap_or("?"),
-                        h["protocol"]
-                    ))
-                    .on_hover_text(h["data"].as_str().unwrap_or(""));
-                }
-                (None, Some(_)) => {
-                    ui.colored_label(egui::Color32::LIGHT_RED, "not connected");
-                }
-                _ => {}
-            }
-            if ui.add_enabled(self.connecting.is_none(), egui::Button::new("Reconnect")).clicked() {
-                self.connect();
-            }
-            ui.separator();
-            self.test_drive_button(ui);
-            if let Some(o) = &self.outline {
-                ui.separator();
-                ui.strong(&o.pack);
-                let (pack_archive, pack_type, pack_id) = (
-                    o.info["archive"].as_str().unwrap_or("").to_string(),
-                    o.info["type"].as_str().unwrap_or("").to_string(),
-                    o.info["id"].as_u64().unwrap_or(0),
-                );
-                if let Some(world) = self.world.status["world"].as_str().map(str::to_string) {
-                    if ui.button("Reload world").on_hover_text("load it again from the files (edits are dropped)").clicked() {
-                        self.request("world", json!({"name": world}), Pending::World);
+    /// Along the top of the 3D view: what is in it, the camera, and driving it.
+    fn view_tools(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new().fill(shell::panel_color()).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let page = self.shell.page;
+                let world = self.world.status["world"].as_str().map(str::to_string);
+                let title = match (page, &world) {
+                    (Page::Cars, None) => match &self.mine.skin {
+                        Some(s) => format!("{} — {s}", hwvx_browser::art::car_name(self.mine.car)),
+                        None => hwvx_browser::art::car_name(self.mine.car).to_string(),
+                    },
+                    (_, Some(w)) => self.world_name(w),
+                    _ => self.outline.as_ref().map(|o| o.pack.clone()).unwrap_or_default(),
+                };
+                ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if page == Page::Level && self.level.edit.proj.is_some() {
+                        self.test_drive_button(ui);
+                        ui.separator();
                     }
-                } else if ui.button("Reload pack").on_hover_text("load it again from the files (edits are dropped)").clicked() {
-                    self.load(&pack_archive, &pack_type, pack_id);
-                }
-            }
+                    ui.add_enabled_ui(self.viewer.is_some() && self.outline.is_some(), |ui| {
+                        if ui.button("📷").on_hover_text("save a picture of the 3D view (Pictures folder)").clicked() {
+                            self.take_picture();
+                        }
+                        let spin = ui.selectable_label(self.spin, "Spin").on_hover_text("turn slowly by itself (Space)");
+                        if spin.clicked() {
+                            self.spin = !self.spin;
+                            let s = self.spin;
+                            self.request("camera", json!({"spin": s}), Pending::Camera);
+                        }
+                        if ui.button("Fit").on_hover_text("the whole of it in view (Home)").clicked() {
+                            self.selected = None;
+                            self.detail = None;
+                            if world.is_some() {
+                                self.request("goto", json!({"port": 1}), Pending::Camera);
+                            } else if let Some(o) = &self.outline {
+                                let pack = o.pack.clone();
+                                self.request("focus", json!({"pack": pack, "node": null}), Pending::Quiet);
+                            }
+                        }
+                        if world.is_some() {
+                            let mut fly = self.world.fly;
+                            ui.selectable_value(&mut fly, true, "Fly").on_hover_text("W A S D, Q and E down and up, Shift faster, the wheel sets the speed");
+                            ui.selectable_value(&mut fly, false, "Orbit").on_hover_text("turn around one point");
+                            if fly != self.world.fly {
+                                self.world.fly = fly;
+                                self.request("camera", json!({"mode": if fly { "fly" } else { "orbit" }}), Pending::Camera);
+                            }
+                        }
+                    });
+                });
+            });
         });
     }
 
+    fn take_picture(&mut self) {
+        let dir = hwvx_browser::data_dir::pictures();
+        let _ = std::fs::create_dir_all(&dir);
+        let p = (1..).map(|n| dir.join(format!("HWVX {n}.png"))).find(|p| !p.exists()).unwrap();
+        self.shot_path = p.display().to_string();
+        let p = self.shot_path.clone();
+        self.request("screenshot", json!({"path": p}), Pending::Shot);
+    }
+
     pub(crate) fn pack_list(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Filter");
-            ui.text_edit_singleline(&mut self.pack_filter);
-        });
+        ui.add(egui::TextEdit::singleline(&mut self.pack_filter).hint_text("🔍 Find a file").desired_width(f32::INFINITY));
         let mut types: Vec<String> = self.packs.iter().map(|p| p.type_name.clone()).collect::<HashSet<_>>().into_iter().collect();
         types.sort();
         egui::ComboBox::from_label("type")
@@ -1251,17 +1409,21 @@ impl Browser {
             .packs
             .iter()
             .filter(|p| self.type_filter.is_empty() || p.type_name == self.type_filter)
-            .filter(|p| filter.is_empty() || format!("{} {} {}", p.archive, p.type_name, p.id).to_lowercase().contains(&filter))
+            .filter(|p| {
+                let car = if p.archive == "HW_Cars" && p.type_name == "car" { hwvx_browser::cars::RETAIL.get(p.id as usize).copied().unwrap_or("") } else { "" };
+                filter.is_empty() || format!("{} {} {} {car}", p.archive, p.type_name, p.id).to_lowercase().contains(&filter)
+            })
             .cloned()
             .collect();
         let mut load = None;
         let current = self.outline.as_ref().map(|o| o.pack.clone());
         egui::ScrollArea::vertical().id_salt("packs").auto_shrink([false, false]).show_rows(ui, 18.0, rows.len(), |ui, range| {
             for p in &rows[range] {
-                let text = format!("{}  {} {}", p.archive, p.type_name, p.id);
+                let car = (p.archive == "HW_Cars" && p.type_name == "car").then(|| hwvx_browser::cars::RETAIL.get(p.id as usize)).flatten();
+                let text = format!("{}  {} {}{}", p.archive, p.type_name, p.id, car.map(|c| format!("  {c}")).unwrap_or_default());
                 let r = ui.selectable_label(current.as_deref() == Some(p.pack.as_str()), egui::RichText::new(text).monospace());
-                let r = r.on_hover_text(if p.loaded { "loaded; double-click to reload" } else { "double-click to load" });
-                if r.double_clicked() {
+                let r = r.on_hover_text(if p.loaded { "open; click to read it again (changes made here are dropped)" } else { "click to open" });
+                if r.clicked() {
                     load = Some(p.clone());
                 }
             }
@@ -1407,6 +1569,8 @@ impl Browser {
         });
         ui.separator();
         let mut nav: Option<String> = None;
+        // offsets and bytes are for the Game files page; elsewhere a click in the view ends up here too
+        let raw = self.shell.page == Page::Files;
         egui::ScrollArea::vertical().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
             if let Some(fields) = d["fields"].as_array() {
                 egui::Grid::new("fields").num_columns(3).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
@@ -1447,7 +1611,7 @@ impl Browser {
                     ui.strong("Trigger");
                     tac_grid(ui, &d["tac"], &mut nav, "tac");
                 }
-                if let Some(slots) = d["slots"].as_array() {
+                if let Some(slots) = d["slots"].as_array().filter(|_| raw) {
                     ui.separator();
                     ui.label("Links");
                     for s in slots {
@@ -1461,14 +1625,19 @@ impl Browser {
                         });
                     }
                 }
-                if let Some(b) = d["bytes"].as_str() {
+                if let Some(b) = d["bytes"].as_str().filter(|_| raw) {
                     ui.separator();
                     ui.label("Bytes");
                     ui.monospace(hex_dump(b));
                 }
             }
             self.textures_of(ui, &id);
-            if d["kind"].as_str() != Some("texture") {
+            if !raw {
+                ui.add_space(6.0);
+                if ui.small_button("Open in Game files").on_hover_text("where it is in the game's files, byte for byte").clicked() {
+                    self.go(Page::Files);
+                }
+            } else if d["kind"].as_str() != Some("texture") {
                 ui.separator();
                 ui.label("Set raw bytes: @offset (hex, in this node) as a type");
                 ui.horizontal(|ui| {
@@ -1601,7 +1770,9 @@ impl Browser {
     fn preview_panel(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
-        let status_h = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+        // (the numbers of the picture: only for who asked for technical details)
+        let numbers = self.shell.technical || self.shell.page == Page::Files;
+        let status_h = if numbers { ui.text_style_height(&egui::TextStyle::Body) + 6.0 } else { 0.0 };
         let full = ui.available_rect_before_wrap();
         let rect = egui::Rect::from_min_max(full.min, egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 16.0)));
         let id = egui::Id::unique("hwvx-preview");
@@ -1659,10 +1830,19 @@ impl Browser {
         // the picture (stretched while the size settles)
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, egui::Color32::from_rgb(0x30, 0x34, 0x3C));
-        if let Some(t) = &p.texture {
+        let nothing = self.outline.is_none() && self.world.status.is_null() && !self.args.viewer_window;
+        if let Some(t) = p.texture.as_ref().filter(|_| !nothing) {
             painter.image(t.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
         } else {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, if self.args.viewer_window { "the preview is in the game's own window" } else { "waiting for the game's picture…" }, egui::FontId::proportional(14.0), ui.visuals().weak_text_color());
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, if self.args.viewer_window {
+                "the preview is in the game's own window"
+            } else if self.connecting.is_some() {
+                "Starting the 3D view. The first time takes a little longer."
+            } else if self.viewer.is_none() {
+                "The 3D view is off. Everything else works."
+            } else {
+                "Pick something on the left."
+            }, egui::FontId::proportional(14.0), ui.visuals().weak_text_color());
         }
         if resp.has_focus() {
             painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
@@ -1790,7 +1970,8 @@ impl Browser {
         let events = std::mem::take(&mut p.events);
         let image_h = p.size[1];
         let line = egui::Rect::from_min_max(egui::pos2(full.min.x, rect.max.y), full.max);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(line), |ui| {
+        if numbers {
+          ui.scope_builder(egui::UiBuilder::new().max_rect(line), |ui| {
             ui.horizontal(|ui| {
                 let mut s = format!("{fps:.0} fps  ·  {}x{}", size[0], size[1]);
                 if size != want && shown > 0 {
@@ -1802,7 +1983,8 @@ impl Browser {
                 s += &world_line;
                 ui.label(egui::RichText::new(s).weak().small());
             });
-        });
+          });
+        }
 
         if ask {
             self.preview.asked = want;
@@ -1841,64 +2023,6 @@ impl Browser {
             self.request("status", json!({}), Pending::Camera);
         }
         ctx.request_repaint_after(every);
-    }
-
-    fn bottom_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Camera");
-            let orbit = |b: &mut Browser, args: Value| b.request("orbit", args, Pending::Camera);
-            if ui.button("⟲").on_hover_text("orbit left").clicked() {
-                orbit(self, json!({"dyaw": -15}));
-            }
-            if ui.button("⟳").on_hover_text("orbit right").clicked() {
-                orbit(self, json!({"dyaw": 15}));
-            }
-            if ui.button("▲").on_hover_text("orbit up").clicked() {
-                orbit(self, json!({"dpitch": 10}));
-            }
-            if ui.button("▼").on_hover_text("orbit down").clicked() {
-                orbit(self, json!({"dpitch": -10}));
-            }
-            if ui.button("+").on_hover_text("zoom in").clicked() {
-                orbit(self, json!({"zoom": 0.8}));
-            }
-            if ui.button("−").on_hover_text("zoom out").clicked() {
-                orbit(self, json!({"zoom": 1.25}));
-            }
-            if ui.checkbox(&mut self.spin, "spin").changed() {
-                let s = self.spin;
-                self.request("camera", json!({"spin": s}), Pending::Camera);
-            }
-            if ui.button("Whole pack").on_hover_text("draw and frame all of it").clicked() {
-                if let Some(o) = &self.outline {
-                    let pack = o.pack.clone();
-                    self.selected = None;
-                    self.detail = None;
-                    self.request("focus", json!({"pack": pack, "node": null}), Pending::Quiet);
-                }
-            }
-            if let Some(c) = self.camera.as_object() {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "yaw {:.0}°  pitch {:.0}°  distance {:.1}",
-                        c.get("yaw").and_then(Value::as_f64).unwrap_or(0.0),
-                        c.get("pitch").and_then(Value::as_f64).unwrap_or(0.0),
-                        c.get("distance").and_then(Value::as_f64).unwrap_or(0.0)
-                    ))
-                    .weak(),
-                );
-            }
-            ui.separator();
-            ui.add(egui::TextEdit::singleline(&mut self.shot_path).desired_width(220.0));
-            if ui.button("Screenshot").on_hover_text("the preview's next frame, as .png or .bmp").clicked() {
-                let p = self.shot_path.clone();
-                self.request("screenshot", json!({"path": p}), Pending::Shot);
-            }
-        });
-        if !self.status.is_empty() {
-            let c = if self.status_error { egui::Color32::LIGHT_RED } else { ui.visuals().weak_text_color() };
-            ui.colored_label(c, &self.status);
-        }
     }
 }
 
@@ -1940,71 +2064,142 @@ impl eframe::App for Browser {
         self.axis_script += 1;
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let t0 = Instant::now();
+        // a bug in one panel must not take unsaved work with it: the frame is given up, said and
+        // logged (crash_log), and the next one drawn
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.ui_frame(ui, frame)));
+        if let Err(e) = r {
+            self.slips.retain(|t| t.elapsed() < Duration::from_secs(5));
+            self.slips.push(Instant::now());
+            if self.slips.len() > 5 {
+                // it can't be drawn at all: the unsaved level kept, then out
+                if let Some(p) = self.level.edit.proj.as_ref().filter(|p| p.dirty()) {
+                    let dir = self.pref_dir().join("unsaved");
+                    let _ = p.write_copy(&dir).and_then(|_| std::fs::write(dir.join("from.txt"), format!("{}\n\n", p.dir.display())).map_err(|e| e.to_string()));
+                }
+                std::panic::resume_unwind(e);
+            }
+            if self.slips.len() == 1 {
+                self.toast("Something went wrong in the editor. Your work is still open. The details are in editor-crash.log.", true);
+            }
+            if self.slips.len() == 3 {
+                self.go(Page::Home);
+            }
+        }
+        self.perf.frame(t0.elapsed());
+    }
+}
+
+/// HWVX_EDITOR_PERF=1: once a second, how many frames the window drew and what the slowest cost.
+#[derive(Default)]
+struct Perf {
+    on: Option<bool>,
+    since: Option<Instant>,
+    frames: u32,
+    sum: Duration,
+    max: Duration,
+    replies: Duration,
+}
+
+impl Perf {
+    fn frame(&mut self, d: Duration) {
+        if !*self.on.get_or_insert_with(|| std::env::var_os("HWVX_EDITOR_PERF").is_some()) {
+            return;
+        }
+        self.frames += 1;
+        self.sum += d;
+        self.max = self.max.max(d);
+        let since = *self.since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= Duration::from_secs(1) {
+            println!("perf: {} frames, avg {:.1} ms, worst {:.1} ms (replies {:.1})", self.frames, self.sum.as_secs_f64() * 1000.0 / self.frames as f64, self.max.as_secs_f64() * 1000.0, self.replies.as_secs_f64() * 1000.0);
+            *self = Perf { on: self.on, ..Default::default() };
+        }
+    }
+}
+
+impl Browser {
+    fn ui_frame(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.check_connecting();
+        let t = Instant::now();
         self.handle_replies();
+        self.perf.replies = self.perf.replies.max(t.elapsed());
         self.script(&ctx);
         self.poll_asking();
         self.level_tick(&ctx);
         self.edit_tick(&ctx);
         self.audio_tick();
+        self.mine_tick(&ctx);
+        self.drop_tick(&ctx);
+        self.keep_copy();
+        self.hold_view(&ctx);
+        self.close_check(&ctx);
         if !self.pending.is_empty() || self.connecting.is_some() {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         self.extract_window(&ctx);
+        self.shortcuts_sheet(&ctx);
         if self.data_pick.is_some() {
             self.data_screen(ui);
+            self.drop_window(&ctx);
             return;
         }
-        if self.connecting.is_some() {
-            egui::CentralPanel::default().show(ui, |ui| {
-                ui.heading("Starting the viewer…");
-                ui.label(if self.args.port.is_some() { "connecting to the running game" } else { "the game is starting" });
-                ui.spinner();
-            });
-            return;
-        }
-        if let Some(e) = self.connect_error.clone() {
-            egui::CentralPanel::default().show(ui, |ui| {
-                ui.heading("The viewer could not be started");
-                ui.monospace(&e);
-                ui.horizontal(|ui| {
-                    if ui.button("Try again").clicked() {
-                        self.connect();
-                    }
-                    if self.args.port.is_none() && ui.button("Choose the game data…").clicked() {
-                        let why = e.contains("Game data not found").then(|| "the game could not find its data there".to_string());
-                        self.ask_for_data(why);
-                    }
-                });
-            });
-            return;
-        }
-        egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
-        egui::Panel::bottom("bottom").show(ui, |ui| self.bottom_bar(ui));
-        egui::Panel::left("packs").default_size(220.0).resizable(true).show(ui, |ui| self.left_tabs(ui));
-        egui::Panel::left("outline").default_size(300.0).resizable(true).show(ui, |ui| self.outline_tree(ui));
-        egui::Panel::right("properties").default_size(340.0).resizable(true).show(ui, |ui| {
-            if self.content.tab {
-                self.content_inspector(ui);
-            } else if self.level.tab && self.level.edit.proj.is_some() {
-                self.edit_inspector(ui);
-            } else {
-                self.properties(ui);
+        egui::Panel::bottom("bottom").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("rail").exact_size(158.0).resizable(false).show(ui, |ui| self.rail(ui));
+        let page = self.shell.page;
+        let plain = egui::Frame::central_panel(ui.style()).fill(shell::back_color());
+        match page {
+            Page::Home => {
+                egui::CentralPanel::default().frame(plain.inner_margin(egui::Margin::symmetric(26, 8))).show(ui, |ui| self.home_page(ui));
             }
-        });
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            self.view_tabs(ui);
+            Page::Game => {
+                egui::CentralPanel::default().frame(plain.inner_margin(egui::Margin::symmetric(20, 6))).show(ui, |ui| self.game_page(ui));
+            }
+            _ => self.view_page(ui, page),
+        }
+        self.drop_window(&ctx);
+        self.toasts(&ctx);
+        self.poll_status(&ctx);
+    }
+
+    /// A page around the 3D view: its list on the left, what is picked on the right.
+    fn view_page(&mut self, ui: &mut egui::Ui, page: Page) {
+        let technical = page == Page::Files || (self.shell.technical && matches!(page, Page::Cars | Page::Worlds | Page::Level));
+        egui::Panel::left(egui::Id::unique(("list", page.label()))).default_size(if page == Page::Level { 280.0 } else { 250.0 }).size_range(200.0..=520.0).resizable(true).show(ui, |ui| self.left_panel(ui, page));
+        if technical {
+            egui::Panel::left("outline").default_size(270.0).size_range(160.0..=600.0).resizable(true).show(ui, |ui| self.outline_tree(ui));
+        }
+        // (a world alone needs no panel until something in it is picked)
+        let right = match page {
+            Page::Level if self.level.edit.proj.is_none() => technical,
+            Page::Worlds | Page::Media => technical || self.selected.is_some() || (page == Page::Media && self.media.open.is_some()),
+            _ => true,
+        };
+        if right {
+            egui::Panel::right(egui::Id::unique(("side", page.label()))).default_size(330.0).size_range(260.0..=640.0).resizable(true).show(ui, |ui| match page {
+                Page::Mods => self.content_inspector(ui),
+                Page::Cars if !technical || self.selected.is_none() => self.car_panel(ui),
+                Page::Level if self.level.edit.proj.is_some() => self.edit_inspector(ui),
+                _ => self.properties(ui),
+            });
+        }
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(shell::panel_color())).show(ui, |ui| {
+            if page != Page::Cars {
+                self.view_tabs(ui);
+            }
             if self.media.view == View::Scene {
+                let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+                self.view_tools(ui);
+                ui.spacing_mut().item_spacing.y = gap;
                 self.preview_panel(ui);
             } else {
                 self.media_panel(ui);
             }
         });
-        self.poll_status(&ctx);
     }
+
 }
 
 fn node_label(n: &Node, full: bool) -> egui::RichText {

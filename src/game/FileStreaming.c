@@ -13,6 +13,7 @@
 #include "ThingManager.h"
 #include "Port_TexPack.h"
 #include "Port_Collect.h"
+#include "Port_OwnLevels.h"
 
 extern StreamingPack *g_StreamingDataPacks[11];
 extern u32 g_MaxStreamingDataPacks[11];
@@ -183,6 +184,7 @@ void FileStreaming_ResetQuadResources(void)
     WorldQuad *quad;
 
     Port_CollectRestart();          /* port: the hidden pickups */
+    Port_OwnLevelRestart();
     paused = Trigger_IsTACSystemPaused();
     Trigger_PauseTACSystem(1);
     g_LoadedQuadrants[g_numQuadPacksInMemory] = g_pWorldQuadrant;
@@ -403,6 +405,7 @@ void FileStreaming_HeartBeatItems(void)
     ItemThing *thing;
 
     Port_CollectHeartbeat();        /* port: the hidden pickups */
+    Port_OwnLevelHeartbeat();       /* port: its own challenges and arenas */
     g_LoadedQuadrants[g_numQuadPacksInMemory] = g_pWorldQuadrant;
     g_itemTimer += g_iDeltaTimeMS;
     if (g_itemTimer > 1500) {

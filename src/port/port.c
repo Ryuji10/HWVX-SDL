@@ -227,10 +227,15 @@ void Port_Fatal(const char *fmt, ...) {
         }
     }
 #endif
+    Port_RunLogFatal(buf);      /* (runlog.c: kept in the player's folder, with the stack) */
     if (SDL_getenv("HWVX_NO_DIALOG") == NULL) {  /* scripted/headless runs: log only */
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Hot Wheels: Velocity X", buf, NULL);
     }
+#ifdef _WIN32
+    _Exit(3);   /* abort()'s code, without the C runtime's own message box (a hidden 3D view's too) */
+#else
     abort();
+#endif
 }
 
 void Port_Todo(const char *func, const char *what) {

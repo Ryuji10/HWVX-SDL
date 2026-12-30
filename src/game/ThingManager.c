@@ -6,6 +6,7 @@
 #include "World.h"
 #include "ThingManager.h"
 #include "Port_World.h"
+#include "Port_OwnLevels.h"
 #include "Port_FallGuard.h"      /* the out-of-world guard (the launcher's Settings) */
 #include "Port_BattleAI.h"     /* EXPERIMENT: the extra thing slots */
 
@@ -1225,6 +1226,7 @@ void ThingManager_MoveThings_DARYL_SUBTICK(void)
     /* The out-of-world guard (the launcher's Settings, Port_FallFixOn): the frame's cars that
      * have left the world go back to their tiles here, before the grid takes their positions. */
     Port_FallGuard_Sweep();
+    Port_OwnLevelFence();       /* port: an arena's edge (Port_OwnLevels.h) */
 
 #undef HIT_A
 #undef HIT_B

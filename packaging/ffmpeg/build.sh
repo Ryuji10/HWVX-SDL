@@ -87,8 +87,10 @@ libs="avutil avcodec avformat"
 # ("bink") and Bink Audio DCT (all seven .bik; none uses RDFT); the MPEG
 # program stream demuxer, MPEG-2 video (every .PSS; none is MPEG-1) with its
 # parser, and the raw mpegvideo demuxer, which is how mpegps probes a video
-# stream's codec. No protocols: the game reads the files itself (an AVIO
-# context over SDL's), and pss.c reads a PSS's SShd/SSbd audio, which FFmpeg's
+# stream's codec. The file protocol is for the editor, which opens a movie by
+# its path (tools/browser/src/ffmpeg.rs: "not a movie this FFmpeg reads"
+# without it); the game reads the files itself (an AVIO context over SDL's),
+# and pss.c reads a PSS's SShd/SSbd audio, which FFmpeg's
 # demuxer passes over. No swscale or swresample: bink.c converts YUV to RGBA
 # itself and SDL resamples.
 # x86 assembly (nasm) is left out: one less build tool everywhere, and the C
@@ -99,7 +101,8 @@ common="--disable-everything --disable-autodetect --disable-programs --disable-d
  --enable-avcodec --enable-avformat --enable-avutil
  --enable-demuxer=bink,mpegps,mpegvideo
  --enable-decoder=bink,binkaudio_dct,mpeg2video
- --enable-parser=mpegvideo"
+ --enable-parser=mpegvideo
+ --enable-protocol=file"
 
 configure_lines=""
 # build NAME [configure args...]: configures and builds into $work/build-NAME,

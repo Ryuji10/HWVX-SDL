@@ -18,6 +18,9 @@
 #include "CarA.h"
 #include "Motion.h"
 #include "Port_Content.h"
+#include "Port_Skins.h"
+#include "Port_TexPack.h"
+#include "gx_skin.h"
 #include "Shader.h"
 #include <math.h>
 
@@ -51,6 +54,8 @@ typedef int Sock;
 #define SKIN_SLOTS 8            /* the bone slots a skinned level's vertices use (Render_DrawGroupIndexed) */
 #define MAX_LINE (1u << 20)     /* a request line's longest */
 #define PENDING_MS 3000         /* a newcomer's time to say hello while a client is served */
+#define WORLD_SETTLE 120        /* frames after the last change a world is drawn at full speed */
+#define WORLD_REDRAW 12         /* and then this often */
 #define STILL_REDRAW 15         /* frames: a still preview is drawn again this often (4 a second at 60) */
 
 #ifdef MSG_NOSIGNAL
@@ -90,6 +95,7 @@ static struct {
     Vector4 flyPos;
     f32 flySpeed;               /* units a second */
     int spin;                   /* turntable: yaw moves by itself */
+    int hold;                   /* `hold`: nothing is drawn (a test drive has the graphics card) */
     GXColor background;
 
     VPack *shown;               /* the pack drawn */
@@ -98,6 +104,7 @@ static struct {
     Matrix4 *matrices;          /* scratch for a frame's draws (game heap) */
     u32 numMatrices;
     u32 drawn;                  /* draws queued in the last frame */
+    u32 skipped;                /* geometries of the pack on show that aren't meshes (Drawable) */
 
     /* what the last frame drew, for pick: each geometry and where */
     const Geometry *drawnGeom[MAX_DRAWN];
@@ -497,6 +504,21 @@ static int LoadShares(const char *archive, int type, u32 id, int depth, const Da
     return ok;
 }
 
+/* The game's own spelling of one of its archives (the PS2 disc's names are all capitals: the same
+ * share pack loaded once under each spelling took two of the game's three slots, and cars no
+ * longer loaded). Others stay as they are. */
+static const char *GameName(const char *archive) {
+    static const char *const names[] = { "HW_share", "HW_Cars", "HW_Items", "HW_IPack", "HW_brief", "HW_music", "mcp" };
+    u32 i;
+
+    for (i = 0; archive != NULL && i < SDL_arraysize(names); i++) {
+        if (SDL_strcasecmp(archive, names[i]) == 0) {
+            return names[i];
+        }
+    }
+    return archive;
+}
+
 static SDL_EnumerationResult SDLCALL ListEntry(void *userdata, const char *dir, const char *name) {
     ListScan *scan = userdata;
     size_t n = SDL_strlen(name), i;
@@ -526,6 +548,13 @@ static SDL_EnumerationResult SDLCALL ListEntry(void *userdata, const char *dir, 
                 archive[SDL_strlen(archive) - 4] = '\0';
                 if (SDL_strncasecmp(archive, "XPS/ENGLISH/", 12) == 0) {
                     SDL_memmove(archive, archive + 12, SDL_strlen(archive + 12) + 1);
+                }
+                {
+                    const char *own = GameName(archive);
+
+                    if (own != archive) {
+                        SDL_memcpy(archive, own, SDL_strlen(own));
+                    }
                 }
                 if (l->num == l->cap) {
                     u32 cap = l->cap ? l->cap * 2 : 256;
@@ -737,8 +766,31 @@ static void Grow(f32 *min, f32 *max, const Matrix4 *m, const Geometry *g) {
     }
 }
 
-static void DrawOne(Geometry *g, Matrix4 *m, f32 *min, f32 *max) {
+/* Render_DrawShadows follows two handles of every geometry queued, whatever it is (its first
+ * group's shadow volume). A pack can hold a geometry with other bytes there (the Oil Drum's
+ * HW_Items/item_2, HW_Cars/share_2: a float, "bad handle 0xBC41E760", and the game was gone the
+ * moment the pack was shown). 0: not one to queue. */
+static int Drawable(VPack *vp, const Geometry *g) {
+    const u8 *group, *shadow;
+    u32 h;
+
+    if (vp == NULL) {
+        return 1;   /* the game's own (a world's tile car) */
+    }
+    if (g == NULL || g->numGroups == 0 || (group = InPack(vp, GETP(g->groups), 12)) == NULL) {
+        return 0;
+    }
+    h = *(const u32 *)(group + 8);
+    shadow = h - PORT_ARENA_HANDLE_BASE < g_portArenaSize ? g_portArena + (h - PORT_ARENA_HANDLE_BASE) : NULL;
+    return InPack(vp, shadow, 4) != NULL;
+}
+
+static void DrawOne(VPack *vp, Geometry *g, Matrix4 *m, f32 *min, f32 *max) {
     if (s.drawn >= MAX_DRAWN) {
+        return;
+    }
+    if (!Drawable(vp, g)) {
+        s.skipped++;
         return;
     }
     if (g->skipDraw != 0) {
@@ -783,7 +835,7 @@ static void DrawModel(VPack *vp, MotionAnim *model, f32 *min, f32 *max, const Ma
     for (i = 0; geoms != NULL && i < model->numGeoms; i++) {
         Geometry *g = InPack(vp, GETP(GETP(model->geoms)[i]), sizeof(Geometry));
 
-        if (g != NULL) {
+        if (g != NULL && Drawable(vp, g)) {
             /* (a malformed skeleton of more bones: the first ones; matrixlookup has no more) */
             Gfx_DrawAnimGeometryAux(g, (f32 *)bones, numBones < SKIN_MATRICES ? numBones : SKIN_MATRICES, NULL);
             Grow(min, max, &bones[0], g);
@@ -793,7 +845,7 @@ static void DrawModel(VPack *vp, MotionAnim *model, f32 *min, f32 *max, const Ma
     for (i = 0; rigid != NULL && i < model->numRigid; i++) {
         MotionPart *e = &rigid[i];
 
-        if (InPack(vp, GETP(e->geom), sizeof(Geometry)) != NULL && e->mtxIndex < numBones) {
+        if (InPack(vp, GETP(e->geom), sizeof(Geometry)) != NULL && e->mtxIndex < numBones && Drawable(vp, GETP(e->geom))) {
             Gfx_DrawGeometry_MatrixNotCached((s32)HND(GETP(e->geom)), (s32)HND(&bones[e->mtxIndex]));
             Grow(min, max, &bones[e->mtxIndex], GETP(e->geom));
             s.drawn++;
@@ -803,7 +855,8 @@ static void DrawModel(VPack *vp, MotionAnim *model, f32 *min, f32 *max, const Ma
     for (i = 0; partList != NULL && i < parts->count; i++) {
         CarPart *part = &partList[i];
 
-        if ((part->flags & 1) || InPack(vp, GETP(part->geom), sizeof(Geometry)) == NULL || part->mtxIndex >= numBones) {
+        if ((part->flags & 1) || InPack(vp, GETP(part->geom), sizeof(Geometry)) == NULL || part->mtxIndex >= numBones ||
+            !Drawable(vp, GETP(part->geom))) {
             continue;
         }
         if (part->xform && InPack(vp, GETP(part->offset), sizeof(Vector4)) != NULL) {
@@ -834,6 +887,7 @@ static int DrawScene(f32 *min, f32 *max) {
     max[0] = max[1] = max[2] = -1e30f;
     s.numMatrices = 0;
     s.drawn = 0;
+    s.skipped = 0;
     s.numDrawnGeom = 0;
     if (vp == NULL || vp->pack == NULL || GETP(vp->pack->base) == NULL) {
         return 0;
@@ -841,7 +895,7 @@ static int DrawScene(f32 *min, f32 *max) {
     sel = s.selected[0] && s.selectedIndex >= 0 && (u32)s.selectedIndex < vp->numNodes ? &vp->nodes[s.selectedIndex]
                                                                                        : NULL;
     if (sel != NULL && sel->kind == VN_GEOMETRY) {
-        DrawOne(GeometryOf(vp, sel), NextMatrix(), min, max);
+        DrawOne(vp, GeometryOf(vp, sel), NextMatrix(), min, max);
     } else if ((model = CarModel(vp)) != NULL) {
         DrawModel(vp, model, min, max, NULL);
     } else {
@@ -872,13 +926,21 @@ static int DrawScene(f32 *min, f32 *max) {
                 m->v[3].x = x - g->center[0];
                 m->v[3].y = -g->center[1];
                 m->v[3].z = z - g->center[2];
-                DrawOne(g, m, min, max);
+                DrawOne(vp, g, m, min, max);
                 x += cell;
                 if (++n % perRow == 0) {
                     x = 0.0f;
                     z += cell;
                 }
             }
+        }
+    }
+    {
+        static VPack *said;
+
+        if (s.skipped != 0 && said != vp) {
+            said = vp;
+            Port_Log("viewer: %u of the pack's geometries are not meshes: not drawn", s.skipped);
         }
     }
     return s.drawn != 0 && min[0] <= max[0];
@@ -1356,6 +1418,7 @@ static int CmdLoad(JsonWriter *w, const JsonNode *req, char *err, size_t errSize
             type = i;
         }
     }
+    archive = GameName(archive);
     if (archive == NULL || type < 0 || type >= 11 || id < 0) {
         SDL_snprintf(err, errSize, "load takes archive, type (a name or number) and id, as packs lists them");
         return 0;
@@ -1537,8 +1600,10 @@ void Viewer_WorldLoaded(void) {
         s_frameNext = 1;
     }
     if (s.fly) {
+        s.fly = 0;              /* (flying, PlaceCamera leaves it where it was: in the world before) */
         PlaceCamera();
         s.flyPos = s.camera->pos;
+        s.fly = 1;
     }
 }
 
@@ -1603,6 +1668,67 @@ static int ShotPathOk(const char *path, char *err, size_t errSize) {
     }
     SDL_snprintf(err, errSize, "%s is there and isn't an image: not overwritten", path);
     return 0;
+}
+
+/* What a car on show wears (the `skin` command): its number among the skins read, 0 as it comes. */
+static struct {
+    int car;
+    char name[128];
+    u32 number;
+} s_worn = { -1, "", 0 };
+
+/* `skin`: the skins folder (`skins`: another one from now on) is read again if it changed, car
+ * `car` (default: the one on show) puts on `skin` (null: as it comes), and with `texturepack` that
+ * pack (of the folder `texturepacks`, if it is given) is drawn ("": none). Answers with the car's
+ * skins. */
+static int CmdSkin(JsonWriter *w, const JsonNode *req, char *err, size_t errSize) {
+    const char *skins = Json_GetString(req, "skins", NULL), *packs = Json_GetString(req, "texturepacks", NULL);
+    const JsonNode *skin = Json_Get(req, "skin"), *pack = Json_Get(req, "texturepack");
+    int car = (int)Json_GetInt(req, "car", s.shown != NULL && s.shown->type == 0 ? (s64)s.shown->id : -1), i, n;
+    PortSkinFile f;
+
+    if (skins != NULL) {
+        SDL_setenv_unsafe("HWVX_SKINS_DIR", skins, 1);
+    }
+    if (packs != NULL) {
+        SDL_setenv_unsafe("HWVX_TEXTUREPACKS_DIR", packs, 1);
+    }
+    if (pack != NULL && pack->type == JSON_STRING) {
+        n = Port_TexPacksScan();
+        for (i = Port_TexPacksCount(); i > 0 && SDL_strcasecmp(Port_TexPacksName(i), pack->string) != 0; i--) {
+        }
+        if (i == 0 && pack->string[0] != '\0') {
+            SDL_snprintf(err, errSize, "there is no texture pack %s (%d there)", pack->string, n);
+            return 0;
+        }
+        Port_TexPacksChoose(i);
+    }
+    Port_SkinsRefresh();
+    if (skin != NULL) {
+        s_worn.car = car;
+        SDL_strlcpy(s_worn.name, skin->type == JSON_STRING ? skin->string : "", sizeof(s_worn.name));
+    }
+    s_worn.number = 0;
+    for (i = 1; s_worn.car >= 0 && s_worn.name[0] != '\0' && Port_SkinFile(s_worn.car, i, &f); i++) {
+        if (SDL_strcasecmp(f.name, s_worn.name) == 0 && f.error == NULL) {
+            s_worn.number = f.number;
+        }
+    }
+    Jw_Int(w, "car", car);
+    Jw_BeginArray(w, "skins", 0);
+    for (i = 1, n = car >= 0 ? Port_SkinCount(car) : 0; i <= n; i++) {
+        if (Port_SkinFile(car, i, &f)) {
+            Jw_BeginObject(w, NULL, 0);
+            Jw_String(w, "name", f.name);
+            if (f.error != NULL) {
+                Jw_String(w, "error", f.error);
+            }
+            Jw_EndObject(w);
+        }
+    }
+    Jw_EndArray(w);
+    Jw_String(w, "worn", s_worn.car == car && s_worn.number != 0 ? s_worn.name : "");
+    return 1;
 }
 
 /* One request; the reply is sent, unless it waits for a frame (screenshot). */
@@ -1798,6 +1924,8 @@ static void Dispatch(const JsonNode *req) {
         } else {
             WriteCamera(&w);
         }
+    } else if (SDL_strcmp(cmd, "skin") == 0) {
+        ok = CmdSkin(&w, req, err, sizeof(err));
     } else if (SDL_strcmp(cmd, "background") == 0) {
         const JsonNode *c = Json_Get(req, "color");
 
@@ -1848,6 +1976,15 @@ static void Dispatch(const JsonNode *req) {
         } else {
             ViewerFrames_WriteInfo(&w);
         }
+    } else if (SDL_strcmp(cmd, "hold") == 0) {
+        /* on: nothing is drawn or read back until it is off again, so the graphics card is all
+         * the test drive's (or nobody's, with the browser minimized). Commands are still
+         * answered; a shot asked for meanwhile is still taken. */
+        s.hold = Json_GetBool(req, "on", 1);
+        if (!s.hold) {
+            g_viewerChanges++;      /* drawn again at once */
+        }
+        Jw_Bool(&w, "hold", s.hold);
     } else if (SDL_strcmp(cmd, "input") == 0) {
         /* the pointer and keys over the browser's picture: events, in image pixels */
         const JsonNode *events = Json_Get(req, "events");
@@ -2612,6 +2749,24 @@ s32 Port_ViewerFrame(void) {
         s.changes = g_viewerChanges;
         s.changedAt = s.frame;
     }
+    if (s.hold && Port_ViewerHeadless() && s.shotPath == NULL) {
+        /* held (`hold`): no draw, no readback; commands at a slow tick */
+        Performance_End();
+        SDL_Delay(30);
+        s.frame++;
+        return 1;
+    }
+    if (Port_ViewerHeadless() && s.shotPath == NULL && ViewerWorld_Active() && ViewerFrames_On() && !s.spin && !s_frameNext &&
+        s.haveDrawn && (s32)(s.frame - s.changedAt) > WORLD_SETTLE && !IsLoadingThreadRunning() &&
+        s.frame - s.drawnFrame < WORLD_REDRAW && ViewerFrames_Still(s.changedAt)) {
+        /* a world nobody has moved in or changed for a while, its quadrants in: it was drawn and
+         * read back 60 times a second for nothing. Its sky and signs still move, at a slow tick;
+         * the next command that changes anything draws at once. */
+        Performance_End();
+        VIWaitForRetrace();
+        s.frame++;
+        return 1;
+    }
     if (Port_ViewerHeadless() && s.shotPath == NULL && !ViewerWorld_Active() &&
         (!ViewerFrames_On() ||
          (!s.spin && !s_frameNext && s.haveDrawn && (s32)(s.drawnFrame - s.changedAt) >= 0 && !Animating() &&
@@ -2669,7 +2824,12 @@ s32 Port_ViewerFrame(void) {
             s_frameNext = 0;
         }
     } else {
+        g_gxSkin = s.shown != NULL && s.shown->type == 0 && (int)s.shown->id == s_worn.car ? s_worn.number : 0;
         any = DrawScene(min, max);
+        g_gxSkin = 0;
+    }
+    if (!any && s_frameNext && !ViewerWorld_Active() && (s32)(s.frame - s.changedAt) > 30) {
+        s_frameNext = 0;    /* nothing to frame (a pack of sounds): it was waited for, and drawn, for good */
     }
     if (any && s_frameNext) {
         /* the camera for the frame after this one: this one's draws are queued */

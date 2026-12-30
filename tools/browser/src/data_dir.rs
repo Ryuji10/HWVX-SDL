@@ -154,8 +154,25 @@ pub fn remember(pref: &Path, data: &Path) -> Result<(), String> {
     std::fs::write(pref.join(REMEMBERED), b).map_err(|e| format!("{}: {e}", pref.join(REMEMBERED).display()))
 }
 
+/// A folder of the person's own ("Documents", "Pictures").
+fn home_folder(name: &str) -> PathBuf {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|x| !x.is_empty()).map(PathBuf::from).unwrap_or_default();
+    // (a OneDrive that has taken the folder over)
+    let cloud = std::env::var_os("OneDrive").filter(|x| cfg!(windows) && !x.is_empty()).map(|o| PathBuf::from(o).join(name));
+    [Some(home.join(name)), cloud].into_iter().flatten().find(|p| p.is_dir()).unwrap_or(home)
+}
+
+/// Where new levels and mods go unless another folder is chosen.
+pub fn projects() -> PathBuf {
+    home_folder("Documents").join("HWVX Projects")
+}
+
+pub fn pictures() -> PathBuf {
+    home_folder("Pictures").join("HWVX")
+}
+
 /// The game's save folder (SDL_GetPrefPath("HWVX-SDL", "HotWheelsVelocityX")).
-fn game_pref() -> Option<PathBuf> {
+pub fn game_pref() -> Option<PathBuf> {
     let var = |v: &str| {
         std::env::var_os(v)
             .filter(|x| !x.is_empty())
@@ -259,6 +276,62 @@ pub fn choose_folder(prompt: &str) -> Choice {
             }
         })
     })
+}
+
+/// A program (Windows: an .exe; macOS: an app), in the system's dialog.
+pub fn choose_program(prompt: &str) -> Choice {
+    if cfg!(target_os = "macos") {
+        run(std::process::Command::new("osascript").args(["-e", "on run argv", "-e", "POSIX path of (choose file with prompt (item 1 of argv) of type {\"app\"})", "-e", "end run", prompt]))
+    } else if cfg!(windows) {
+        run(xdlrs::command("powershell").env("HWVX_PROMPT", prompt).args([
+            "-NoProfile",
+            "-Command",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = $env:HWVX_PROMPT; $d.InitialDirectory = $env:ProgramFiles; $d.Filter = 'Programs (*.exe)|*.exe'; if ($d.ShowDialog() -eq 'OK') { $d.FileName }",
+        ]))
+    } else if on_path("zenity") {
+        run(std::process::Command::new("zenity").args(["--file-selection", &format!("--title={prompt}")]))
+    } else if on_path("kdialog") {
+        run(std::process::Command::new("kdialog").args(["--title", prompt, "--getopenfilename", "."]))
+    } else {
+        Err(NO_DIALOG.into())
+    }
+}
+
+/// Any files, several at once, in the system's dialog (none: cancelled).
+pub fn choose_files() -> Result<Vec<PathBuf>, String> {
+    const PROMPT: &str = "Files to add to the game";
+    let r = if cfg!(target_os = "macos") {
+        run(std::process::Command::new("osascript").args([
+            "-e",
+            "on run argv",
+            "-e",
+            "set out to \"\"",
+            "-e",
+            "repeat with f in (choose file with prompt (item 1 of argv) with multiple selections allowed)",
+            "-e",
+            "set out to out & POSIX path of f & linefeed",
+            "-e",
+            "end repeat",
+            "-e",
+            "return out",
+            "-e",
+            "end run",
+            PROMPT,
+        ]))
+    } else if cfg!(windows) {
+        run(xdlrs::command("powershell").env("HWVX_PROMPT", PROMPT).args([
+            "-NoProfile",
+            "-Command",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = $env:HWVX_PROMPT; $d.Multiselect = $true; $d.Filter = 'What the game takes|*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.wav;*.ogg;*.mp3;*.flac;*.json;*.jsonc;*.xmod|All files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { $d.FileNames }",
+        ]))
+    } else if on_path("zenity") {
+        run(std::process::Command::new("zenity").args(["--file-selection", "--multiple", "--separator=\n", &format!("--title={PROMPT}")]))
+    } else if on_path("kdialog") {
+        run(std::process::Command::new("kdialog").args(["--title", PROMPT, "--getopenfilename", ".", "--multiple", "--separate-output"]))
+    } else {
+        Err(NO_DIALOG.into())
+    };
+    r.map(|s| s.unwrap_or_default().lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty()).map(PathBuf::from).collect())
 }
 
 /// A disc image (.iso, .gcm, .gcz; the PC CD's .cue/.bin, for extracting), in the system's dialog.

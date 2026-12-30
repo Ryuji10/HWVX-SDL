@@ -222,6 +222,12 @@ impl Project {
         self.redo.clear();
     }
 
+    /// Another copy of this project's values (one kept while it wasn't saved), as one edit.
+    pub fn take_over(&mut self, other: &Project) {
+        self.push_undo();
+        self.restore(other.snapshot());
+    }
+
     pub fn undo(&mut self) -> bool {
         match self.undo.pop() {
             Some(s) => {

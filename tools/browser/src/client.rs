@@ -63,6 +63,8 @@ pub struct Viewer {
     pub hello: Value,
     /// Set once the connection is gone (the game quit or dropped it).
     pub closed: Option<String>,
+    /// When this was made (a spawned game: when it was started).
+    pub started: std::time::SystemTime,
 }
 
 impl Viewer {
@@ -102,6 +104,7 @@ impl Viewer {
         if o.viewer_window {
             cmd.env("HWVX_VIEWER_WINDOW", "1");
         }
+        let started = std::time::SystemTime::now();
         let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", o.game.display()))?;
         #[cfg(windows)]
         kill_with_this(&child);
@@ -164,7 +167,9 @@ impl Viewer {
                 return Err(format!("127.0.0.1:{port}: {e}"));
             }
         };
-        Self::over(stream, Some(child), port, &token)
+        let mut v = Self::over(stream, Some(child), port, &token)?;
+        v.started = started;
+        Ok(v)
     }
 
     fn over(stream: TcpStream, child: Option<Child>, port: u16, token: &str) -> Result<Viewer, String> {
@@ -199,6 +204,7 @@ impl Viewer {
             port,
             hello: Value::Null,
             closed: None,
+            started: std::time::SystemTime::now(),
         };
         // (on an error, dropping v kills a game it started)
         v.hello = v.call("hello", json!({"token": token}))?;
@@ -285,6 +291,21 @@ impl Viewer {
 
     pub fn owns_game(&self) -> bool {
         self.child.is_some()
+    }
+
+    /// How the game this started ended, once its connection is gone: waited for a moment (the
+    /// socket closes before the process is quite gone), then asked. None: not this one's game,
+    /// or still running.
+    pub fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
+        let c = self.child.as_mut()?;
+        let end = Instant::now() + Duration::from_millis(1500);
+        loop {
+            match c.try_wait() {
+                Ok(Some(st)) => return Some(st),
+                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+                _ => return None,
+            }
+        }
     }
 
     /// Ends the game this started (force-killed: it keeps no state worth saving).

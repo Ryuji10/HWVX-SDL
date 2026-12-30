@@ -1107,12 +1107,19 @@ static u32 TacRecalled(TacRead *r, const char *name) {
     return 0;
 }
 
-/* One parameter object under `key` (NULL: inline in the caller's): the layout items
- * [kind, name, extra?] in order. */
+static void TacFields(TacRead *r, const JsonNode *items);
+
+/* One parameter object under `key` (NULL: an array's): the layout items' fields. */
 static void TacItems(TacRead *r, const JsonNode *items, const char *key) {
+    Jw_BeginObject(r->w, key, 0);
+    TacFields(r, items);
+    Jw_EndObject(r->w);
+}
+
+/* The layout items [kind, name, extra?] in order, in the object being written. */
+static void TacFields(TacRead *r, const JsonNode *items) {
     const JsonNode *it;
 
-    Jw_BeginObject(r->w, key, 0);
     for (it = items != NULL ? items->child : NULL; it != NULL && !r->bad; it = it->next) {
         const JsonNode *f = it->child;
         const char *k = f != NULL ? f->string : NULL;
@@ -1218,7 +1225,7 @@ static void TacItems(TacRead *r, const JsonNode *items, const char *key) {
             }
             Jw_EndObject(r->w);
         } else if (SDL_strcmp(k, "switch") == 0) {
-            const JsonNode *cs = Json_Get(Json_Get(Json_Get(r->root, "x-cases"), extra != NULL ? extra : ""), NULL);
+            const JsonNode *cs = Json_Get(Json_Get(r->root, "x-cases"), extra != NULL ? extra : "");
             char key12[12];
 
             TacWord(r, &w);
@@ -1227,7 +1234,7 @@ static void TacItems(TacRead *r, const JsonNode *items, const char *key) {
             Jw_BeginObject(r->w, name, 0);
             if (cs != NULL) {
                 Jw_String(r->w, "kind", Json_GetString(cs, "kind", ""));
-                TacItems(r, Json_Get(cs, "items"), NULL);   /* its fields, in this object */
+                TacFields(r, Json_Get(cs, "items"));        /* in this object */
             } else {
                 Jw_Int(r->w, "case", w);
             }
@@ -1286,7 +1293,6 @@ static void TacItems(TacRead *r, const JsonNode *items, const char *key) {
             r->o = r->end;
         }
     }
-    Jw_EndObject(r->w);
 }
 
 /* The parameter block of `type`'s kind at slot `off + field` of the record at `off`. */

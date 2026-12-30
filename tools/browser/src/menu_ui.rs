@@ -2,7 +2,7 @@
 //! screen (where the editor asks for the player's copy of the game: on the first start, from
 //! File > Game data, or when the game can't find it), and the About window.
 
-use crate::{Browser, Pending, shown_nodes};
+use crate::{Browser, Page, Pending, shown_nodes};
 use eframe::egui;
 use hwvx_browser::{data_dir, extract};
 use serde_json::json;
@@ -89,7 +89,7 @@ impl Browser {
     /// holding a PS2 or PC .iso) is shown with what it is and "Extract it…" (a GameCube image also
     /// "Use it directly"); anything else is used. The disc is read on a thread (Disc::open reads
     /// its file tree), taken up by [`Browser::data_reading`].
-    fn pick_data(&mut self, p: &Path) {
+    pub(crate) fn pick_data(&mut self, p: &Path) {
         let disc_like = (p.is_file() && xdlrs::disc::is_image_name(p)) || (p.is_dir() && data_dir::check(p).is_err());
         let Some(dp) = self.data_pick.as_mut().filter(|_| disc_like) else {
             return self.use_data(p);
@@ -172,11 +172,9 @@ impl Browser {
                 ui.heading("Where is your copy of the game?");
                 ui.add_space(8.0);
                 ui.label(
-                    "The editor shows and test-drives your levels in your own copy of Hot Wheels: Velocity X. \
-                     Choose the GameCube disc's extracted files (the folder with HW_share.xgc, or the files/ \
-                     folder Dolphin's Extract Entire Disc makes), a GameCube disc image (.iso, .gcm), or the PC or \
-                     PS2 release's extracted data. A PC or PS2 disc image (or a .gcz) is extracted first: choose it and \
-                     the editor offers to (File > Extract a disc… too). Nothing from it goes into your levels.",
+                    "The editor shows everything in your own copy of Hot Wheels: Velocity X. Pick it below, or drop it on this window: \
+                     the folder of the PC, PlayStation 2 or GameCube version's files, or a disc image (.iso, .gcm, .gcz, .cue). \
+                     A PC or PlayStation 2 disc image is copied out into a folder first; the editor offers to do that.",
                 );
                 ui.add_space(16.0);
                 if let Some(s) = dp.suggestion.clone() {
@@ -292,9 +290,13 @@ impl Browser {
                     .on_hover_text("a level project of its own, in a new folder")
                     .clicked()
                 {
-                    self.level.tab = true;
+                    self.go(Page::Level);
                     self.level.edit.new_requested = true;
                 }
+                if ui.add_enabled(!picking, egui::Button::new("Add files to the game…")).on_hover_text("or drop them on the window").clicked() {
+                    self.add_files();
+                }
+                ui.separator();
                 if ui
                     .add_enabled(!picking, egui::Button::new("Open level…"))
                     .on_hover_text("a level project's folder (with level.jsonc)")
@@ -303,8 +305,7 @@ impl Browser {
                     // (the dialog off the UI thread: ask_then)
                     self.ask_then(Self::choose_folder, |b, d| {
                         if let Some(d) = d {
-                            b.level.tab = true;
-                            b.open_level(&d);
+                            b.open_project(false, Path::new(&d));
                         }
                     });
                 }
@@ -389,24 +390,27 @@ impl Browser {
                 }
             });
             ui.menu_button("View", |ui| {
-                let (level, worlds, content, media) = (self.level.tab, self.world.tab_worlds, self.content.tab, self.movies.tab);
-                let other = content || media;
-                if ui.radio(!other && !level && !worlds, "Packs").clicked() {
-                    (self.movies.tab, self.content.tab, self.level.tab, self.world.tab_worlds) = (false, false, false, false);
-                }
-                if ui.radio(!other && !level && worlds, "Worlds").clicked() {
-                    (self.movies.tab, self.content.tab, self.level.tab, self.world.tab_worlds) = (false, false, false, true);
-                }
-                if ui.radio(!other && level, "Level").clicked() {
-                    (self.movies.tab, self.content.tab, self.level.tab) = (false, false, true);
-                }
-                if ui.radio(content && !media, "Content (new cars, weapons, tracks, sounds, music)").clicked() {
-                    (self.movies.tab, self.content.tab, self.level.tab) = (false, true, false);
-                }
-                if ui.radio(media, "Media (movies, every sound and song)").clicked() {
-                    (self.movies.tab, self.content.tab, self.level.tab) = (true, false, false);
+                for p in Page::ALL {
+                    if ui.radio(self.shell.page == p, p.label()).clicked() {
+                        self.go(p);
+                        ui.close();
+                    }
                 }
                 ui.separator();
+                if ui.checkbox(&mut self.shell.technical, "Technical details").on_hover_text("the tree of objects behind what the 3D view shows, and their raw values").changed() {
+                    self.shell.save();
+                }
+                ui.menu_button("Window drawing", |ui| {
+                    let pref = self.pref_dir();
+                    let gl = crate::shell::window_drawing(&pref).as_deref() == Some("opengl");
+                    if ui.radio(!gl, "Automatic").clicked() {
+                        crate::shell::set_window_drawing(&pref, "auto");
+                    }
+                    if ui.radio(gl, "OpenGL (if the editor flickers or closes by itself)").clicked() {
+                        crate::shell::set_window_drawing(&pref, "opengl");
+                    }
+                    ui.label(egui::RichText::new("from the next start on").small().weak());
+                });
                 if ui
                     .checkbox(&mut self.show_raw, "Raw nodes (no schema)")
                     .changed()
@@ -482,25 +486,30 @@ impl Browser {
                 }
                 if ui
                     .add_enabled(connected, egui::Button::new("Screenshot of the 3D view"))
-                    .on_hover_text(format!("saved as {}", self.shot_path))
                     .clicked()
                 {
-                    let p = self.shot_path.clone();
-                    self.request("screenshot", json!({"path": p}), Pending::Shot);
+                    self.take_picture();
                 }
                 ui.separator();
                 if ui
                     .add_enabled(
                         self.connecting.is_none() && !picking,
-                        egui::Button::new("Restart the game"),
+                        egui::Button::new("Restart the 3D view"),
                     )
-                    .on_hover_text("the game behind the 3D view (Reconnect)")
+                    .on_hover_text("it is the game itself, running out of sight")
                     .clicked()
                 {
                     self.connect();
                 }
             });
             ui.menu_button("Help", |ui| {
+                if ui.add(egui::Button::new("Shortcuts").shortcut_text("F1")).clicked() {
+                    self.shell.toggle_keys();
+                }
+                if ui.button("The editor's folder").on_hover_text("its logs (viewer.log, editor-crash.log) and settings").clicked() {
+                    let p = self.pref_dir();
+                    self.show_file(&p);
+                }
                 if ui.button("Editor guide").on_hover_text(GUIDE_URL).clicked() {
                     ctx.open_url(egui::OpenUrl::new_tab(GUIDE_URL));
                 }

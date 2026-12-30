@@ -719,6 +719,11 @@ int hwvx_boot(int argc, char **argv) {
                                          * killed or crashed run still leaves it */
     Port_LogToRedirectedStderr();   /* Windows: a pipe given (the editor) gets the log */
     ParseArgs(argc, argv);
+    if (g_port.convertDir == NULL && !g_port.exportTextures && !g_port.exportModels && !(s_mixRecipe != NULL && (s_mixBuild || s_mixScan))) {
+        /* the game itself (not the converter and the exports, which the launcher runs and reads):
+         * this run's log and the crash handlers, runlog.c */
+        Port_RunLogOpen(HWVX_VERSION_STRING, argc, argv);
+    }
     if (g_port.convertDir != NULL || g_port.exportTextures || g_port.exportModels || (s_mixRecipe != NULL && (s_mixBuild || s_mixScan))) {
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");  /* the converter shows nothing: no Dock icon either */
     }
@@ -848,6 +853,7 @@ int hwvx_boot(int argc, char **argv) {
  * Main_Loop, and the shithack flag it sets. Returns 0 when Main_Loop asks
  * the loop to end. */
 int hwvx_step(void) {
+    Port_RunLogFrame();
     m_cd_drive_status = DVDGetDriveStatus();
     if (!Main_Loop()) {
         return 0;
@@ -875,5 +881,6 @@ int main(int argc, char **argv) {
     while (!g_port.quit && hwvx_step()) {
     }
     hwvx_shutdown();
+    Port_RunLogClose();
     return 0;
 }

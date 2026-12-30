@@ -75,7 +75,8 @@ typedef struct MidiSong {
 } MidiSong;
 
 extern GXTexObj m_gxTexObjArray[511];
-extern SFX g_sound[0xFE];
+extern SFX g_portSounds[PORT_NUM_SFX];    /* Voice.c */
+#define g_sound g_portSounds
 extern MidiHeader *g_pHdr;      /* MIDI.c: the song CreateMIDI holds */
 extern u8 *g_pSnd;              /* MIDI.c: its bank (MIDI_SND: count at 0x10, entries at 0x20) */
 extern MidiSong g_song;         /* MIDI.c: the playing position */
@@ -618,7 +619,7 @@ static const SFX *SoundOf(DataPack *dp, u32 i) {
         return NULL;
     }
     id = GETP(dp->soundIDs)[i];
-    return id != 0 && id <= 0xFE && g_sound[id - 1].data != 0 ? &g_sound[id - 1] : NULL;
+    return id != 0 && id <= PORT_NUM_SFX && g_sound[id - 1].data != 0 ? &g_sound[id - 1] : NULL;
 }
 
 /* A sample in ARAM: its first byte and bytes a sample, or NULL. */

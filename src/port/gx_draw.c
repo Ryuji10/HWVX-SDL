@@ -774,21 +774,27 @@ void GX_PortDrawImage(const u8 *rgba, int width, int height) {
     GX_DrawCopyDisp(0);
 }
 
-/* Debugging: HWVX_DUMP=dir saves every 60th copied frame as dir/frameNNNNN.bmp.
+/* Debugging: HWVX_DUMP=dir saves every 60th copied frame as dir/frameNNNNN.bmp
+ * (HWVX_DUMP_EVERY=N: every Nth, to see what a moment looks like).
  * HWVX_STATS=1 logs the same per-window numbers without the readback or the
  * file write, so a slow frame in the log is only what drawing costs. */
 static void DumpEFB(void) {
     static const char *dir;
-    static int checked, count, statsOnly;
+    static int checked, count, statsOnly, every = 60;
     SDL_Surface *surf;
     char path[512];
 
     if (!checked) {
+        const char *e = SDL_getenv("HWVX_DUMP_EVERY");
+
         checked = 1;
         dir = SDL_getenv("HWVX_DUMP");
         statsOnly = StatsOn();
+        if (e != NULL && SDL_atoi(e) > 0) {
+            every = SDL_atoi(e);
+        }
     }
-    if ((dir == NULL && !statsOnly) || (count++ % 60) != 0) {
+    if ((dir == NULL && !statsOnly) || (count++ % every) != 0) {
         return;
     }
     {

@@ -16,6 +16,7 @@
 use crate::{Browser, Pending};
 use eframe::egui;
 use hwvx_browser::gizmo::{AxisDrag, View, gizmo_length};
+use hwvx_browser::items;
 use hwvx_browser::level_model::{Project, Snapshot};
 use hwvx_browser::testdrive::{LevelError, default_tools, level_env};
 use serde_json::{Value, json};
@@ -79,6 +80,8 @@ pub enum AddKind {
     Start,
     Item,
     FxPoint,
+    /// a ready-made rule (rules_ui.rs): what it makes new goes there
+    Rule,
 }
 
 #[derive(Default)]
@@ -126,6 +129,10 @@ pub struct EditState {
     uses: Option<(u64, String, std::rc::Rc<Vec<String>>)>,
     pub filter: String,
     pub advanced: bool,
+    /// the pickup "+ Add > Pickup, here" is making (items.rs)
+    pub add_item_id: i64,
+    /// "+ Add > Rule...": the window of ready-made rules
+    pub rules: crate::rules_ui::RulesState,
     /// warnings (the starts' boxes overlapping each other: xdlrs::level; against the world:
     /// the viewer's startcheck, by path)
     pub warnings: Vec<LevelError>,
@@ -150,6 +157,7 @@ pub struct EditState {
     pub new_open_on: bool,
     /// the menu's File > New level: the dialog opens (once)
     pub new_requested: bool,
+    new_shown: bool,
 }
 
 impl EditState {
@@ -205,7 +213,7 @@ fn own_volume_center(v: &Value) -> Option<[f32; 3]> {
     vec3(&v["center"])
 }
 
-fn vec3(v: &Value) -> Option<[f32; 3]> {
+pub(crate) fn vec3(v: &Value) -> Option<[f32; 3]> {
     match v {
         Value::Array(a) if a.len() >= 3 => Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]),
         Value::Object(o) => Some([o.get("x")?.as_f64()? as f32, o.get("y")?.as_f64()? as f32, o.get("z")?.as_f64()? as f32]),
@@ -402,7 +410,7 @@ impl Browser {
         }
     }
 
-    fn edited(&mut self, before: impl IntoSnapshot) {
+    pub(crate) fn edited(&mut self, before: impl IntoSnapshot) {
         let before = before.into_snapshot();
         let e = &mut self.level.edit;
         let now = Instant::now();
@@ -698,7 +706,7 @@ impl Browser {
         let lanes = r["lanes"].as_array().cloned().unwrap_or_default();
         let blocked: Vec<String> = lanes.iter().enumerate().filter(|(_, l)| l["clear"] != true).map(|(i, l)| format!("lane {} blocked after {:.0}", i + 1, l["free"].as_f64().unwrap_or(0.0))).collect();
         let pre = if lanes.len() == 4 { String::new() } else { format!("⚠ {} starts: a drag race has 4 lanes. ", lanes.len()) };
-        self.level.edit.lanes_note = if blocked.is_empty() { format!("{pre}✓ every lane clear for 400") } else { format!("{pre}⚠ {}", blocked.join(", ")) };
+        self.level.edit.lanes_note = if blocked.is_empty() { format!("{pre}✔ every lane clear for 400") } else { format!("{pre}⚠ {}", blocked.join(", ")) };
     }
 
     /// A level being made (a template's world is extracted first: a few seconds, once), opened
@@ -710,12 +718,14 @@ impl Browser {
                 self.level.edit.new_making = Some(rx);
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
-            Err(TryRecvError::Disconnected) => self.note("making the level stopped".into()),
+            Err(TryRecvError::Disconnected) => self.toast("Making the level stopped half way.", true),
             Ok(Ok(dir)) => {
-                let d = dir.display().to_string();
-                self.open_level(&d);
+                self.level.edit.new_shown = false;
+                self.level.edit.new_name.clear();
+                self.open_project(false, &dir);
+                self.toast(format!("The new level is in {}", dir.display()), false);
             }
-            Ok(Err(m)) => self.note(m),
+            Ok(Err(m)) => self.toast(m, true),
         }
         self.poll_keep_collectibles(ctx);
     }
@@ -793,32 +803,44 @@ impl Browser {
     /// and by default its gears, key and their objectives removed (xdlrs::level_template).
     pub(crate) fn new_level_dialog(&mut self, ui: &mut egui::Ui) {
         let mut pick_dir = false;
-        let open = std::mem::take(&mut self.level.edit.new_requested).then_some(true);
+        if std::mem::take(&mut self.level.edit.new_requested) {
+            self.level.edit.new_shown = true;
+        }
+        if !self.level.edit.new_shown {
+            return;
+        }
         let making = self.level.edit.new_making.is_some();
         let mut make: Option<NewWorld> = None;
-        egui::CollapsingHeader::new("New level…").open(open).show(ui, |ui| {
+        let mut shown = true;
+        egui::Window::new("New level").open(&mut shown).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]).show(ui.ctx(), |ui| {
+            ui.set_width(420.0);
             let e = &mut self.level.edit;
             if e.new_mode.is_empty() {
                 e.new_mode = "challenge".into();
             }
+            if e.new_dir.is_empty() {
+                e.new_dir = hwvx_browser::data_dir::projects().display().to_string();
+            }
             ui.horizontal(|ui| {
-                ui.label("mode");
-                egui::ComboBox::from_id_salt("new_mode").selected_text(&e.new_mode).show_ui(ui, |ui| {
-                    for m in ["challenge", "battle", "drag", "joyride", "mission"] {
-                        ui.selectable_value(&mut e.new_mode, m.to_string(), m);
+                ui.label("Kind");
+                const MODES: [(&str, &str); 5] = [("challenge", "Challenge"), ("battle", "Battle"), ("drag", "Drag race"), ("joyride", "Joyride"), ("mission", "Adventure mission")];
+                let now = MODES.iter().find(|m| m.0 == e.new_mode).map_or(e.new_mode.as_str(), |m| m.1).to_string();
+                egui::ComboBox::from_id_salt("new_mode").selected_text(now).show_ui(ui, |ui| {
+                    for (m, label) in MODES {
+                        ui.selectable_value(&mut e.new_mode, m.to_string(), label);
                     }
                 });
             });
             let worlds = new_level_worlds(&self.world.list, &e.new_mode);
             ui.horizontal(|ui| {
-                ui.label("on");
-                let r = egui::ComboBox::from_id_salt("new_world").selected_text(&e.new_world).width(220.0).show_ui(ui, |ui| {
+                ui.label("Place");
+                let r = egui::ComboBox::from_id_salt("new_world").selected_text(if e.new_world.is_empty() { "pick a place" } else { e.new_world.as_str() }).width(280.0).height(360.0).show_ui(ui, |ui| {
                     let mut templates = false;
                     for w in &worlds {
                         if w.template && !templates {
                             templates = true;
                             ui.separator();
-                            ui.weak("a Joyride world as the template:");
+                            ui.weak("a free-roam world to fill yourself:");
                         }
                         ui.selectable_value(&mut e.new_world, w.label.clone(), &w.label).on_hover_text(&w.hover);
                     }
@@ -837,12 +859,12 @@ impl Browser {
                 ui.weak(template_note(&e.new_mode, &w.world));
             }
             ui.horizontal(|ui| {
-                ui.label("name");
+                ui.label("Name");
                 ui.text_edit_singleline(&mut e.new_name);
             });
             ui.horizontal(|ui| {
-                ui.label("in");
-                ui.add(egui::TextEdit::singleline(&mut e.new_dir).desired_width(140.0)).on_hover_text("the folder the level's folder goes in");
+                ui.label("Folder");
+                ui.add(egui::TextEdit::singleline(&mut e.new_dir).desired_width(290.0)).on_hover_text("the folder the level's folder goes in");
                 if ui.button("…").clicked() {
                     pick_dir = true;
                 }
@@ -854,10 +876,11 @@ impl Browser {
                     ui.label("making the level (its world extracted the first time)…");
                 });
             }
-            if ui.add_enabled(ready, egui::Button::new("Make it")).clicked() {
+            if ui.add_enabled(ready, crate::shell::main_button("Make it")).clicked() {
                 make = pick;
             }
         });
+        self.level.edit.new_shown = shown;
         if pick_dir {
             self.ask(crate::level_ui::Dialog::NewDir, Self::pick_folder);
         }
@@ -1028,7 +1051,7 @@ impl Browser {
             self.note("no ground under the camera".into());
             return;
         };
-        if kind == AddKind::Item || kind == AddKind::FxPoint {
+        if kind == AddKind::Item || kind == AddKind::FxPoint || kind == AddKind::Rule {
             self.request("quadat", json!({"pos": g}), Pending::AddItem(g, kind));
             return;
         }
@@ -1044,7 +1067,7 @@ impl Browser {
             AddKind::Sphere => ("volumes", p.free_name("volumes", "volume"), json!({"center": [round(g[0]), round(g[1] + 5.0), round(g[2])], "radius": 30})),
             AddKind::BoxVolume => ("volumes", p.free_name("volumes", "box"), json!({"box": {"min": [round(g[0] - 20.0), round(g[1]), round(g[2] - 20.0)], "max": [round(g[0] + 20.0), round(g[1] + 25.0), round(g[2] + 20.0)]}})),
             AddKind::Start => ("starts", p.free_name("starts", "start"), json!({"pos": [round(g[0]), round(g[1] + lift), round(g[2])], "rotY": (rot * 10000.0).round() / 10000.0, "port": 0})),
-            AddKind::Item | AddKind::FxPoint => return,
+            AddKind::Item | AddKind::FxPoint | AddKind::Rule => return,
         };
         set_own(p, k, &name, v);
         self.edited(before);
@@ -1053,11 +1076,16 @@ impl Browser {
 
     pub(crate) fn add_item_reply(&mut self, g: [f32; 3], kind: AddKind, r: Value) {
         let q = r["quad"].as_i64().unwrap_or(-1);
+        if kind == AddKind::Rule {
+            self.rule_apply(Some(g), q);
+            return;
+        }
         // an effect point: a copy of the base one selected (its emitter, its corona)
         let template = match (&self.level.edit.sel, self.level.edit.proj.as_ref()) {
             (Some(Sel::Base(t, path)), Some(p)) if t == "fxPoints" => Some(format!("{}{path}", p.base_prefix())),
             _ => None,
         };
+        let add_id = self.level.edit.add_item_id;
         let Some(p) = self.level.edit.proj.as_mut() else { return };
         let before = p.snapshot();
         let (k, name, v) = if kind == AddKind::FxPoint {
@@ -1067,7 +1095,7 @@ impl Browser {
             };
             ("fxPoints", p.free_name("fxPoints", "fx"), json!({"pos": [round(g[0]), round(g[1] + 3.0), round(g[2])], "quad": q, "template": t}))
         } else {
-            ("items", p.free_name("items", "item"), json!({"pos": [round(g[0]), round(g[1] + 2.0), round(g[2])], "quad": q, "id": 0}))
+            ("items", p.free_name("items", &items::stem(add_id)), json!({"pos": [round(g[0]), round(g[1] + 2.0), round(g[2])], "quad": q, "id": add_id}))
         };
         set_own(p, k, &name, v);
         self.edited(before);
@@ -1397,6 +1425,11 @@ impl Browser {
             let mut act: Option<Box<dyn FnOnce(&mut Browser)>> = None;
             ui.horizontal(|ui| {
                 ui.menu_button("+ Add", |ui| {
+                    if ui.button("Rule...   a finish line, checkpoints, a clock pickup, laps and more, ready made").clicked() {
+                        act = Some(Box::new(|b| b.level.edit.rules.open = true));
+                        ui.close();
+                    }
+                    ui.separator();
                     ui.add_enabled_ui(placed, |ui| {
                         if ui.button("Sphere volume, here").clicked() {
                             act = Some(Box::new(|b| b.add_placed(AddKind::Sphere)));
@@ -1407,9 +1440,14 @@ impl Browser {
                         if ui.button("Start, here").clicked() {
                             act = Some(Box::new(|b| b.add_placed(AddKind::Start)));
                         }
-                        if ui.button("Item, here").clicked() {
-                            act = Some(Box::new(|b| b.add_placed(AddKind::Item)));
-                        }
+                        ui.menu_button("Pickup, here", |ui| {
+                            if let Some(id) = pickup_groups(ui) {
+                                act = Some(Box::new(move |b| {
+                                    b.level.edit.add_item_id = id;
+                                    b.add_placed(AddKind::Item);
+                                }));
+                            }
+                        });
                         if ui.button("Effect point, here (a copy of the selected one)").clicked() {
                             act = Some(Box::new(|b| b.add_placed(AddKind::FxPoint)));
                         }
@@ -1474,9 +1512,11 @@ impl Browser {
             for (k, title) in OWN_KINDS {
                 let own = p.own(k);
                 egui::CollapsingHeader::new(format!("{title} ({})", own.len())).default_open(k == "volumes").show(ui, |ui| {
-                    for (n, _) in own {
-                        if keep(&n) {
-                            label(ui, n.clone(), Sel::Own(k.into(), n.clone()), has_err("level.jsonc", &format!("{k}/{n}")), &mut pick);
+                    for (n, v) in own {
+                        // a pickup by what it is, and found by it
+                        let what = if k == "items" { format!("  ·  {}", items::label(v["id"].as_i64().unwrap_or(0))) } else { String::new() };
+                        if keep(&n) || keep(&what) {
+                            label(ui, format!("{n}{what}"), Sel::Own(k.into(), n.clone()), has_err("level.jsonc", &format!("{k}/{n}")), &mut pick);
                         }
                     }
                 });
@@ -1489,13 +1529,15 @@ impl Browser {
             for (t, title) in BASE_TABLES {
                 let Some(list) = self.level.edit.base.get(t) else { continue };
                 // volumes: spheres, and boxes (BSP) whose box the viewer found
-                let rows: Vec<&Value> = list.iter().filter(|e| t != "volumes" || e.get("pos").is_some()).filter(|e| keep(e["path"].as_str().unwrap_or(""))).collect();
+                let what = |e: &Value| if t == "items" { e["id"].as_i64().map(items::label).unwrap_or_default() } else { String::new() };
+                let rows: Vec<&Value> = list.iter().filter(|e| t != "volumes" || e.get("pos").is_some()).filter(|e| keep(e["path"].as_str().unwrap_or("")) || keep(&what(e))).collect();
                 egui::CollapsingHeader::new(format!("{title} ({})", rows.len())).id_salt(t).show(ui, |ui| {
                     for e in rows.into_iter().take(400) {
                         let path = e["path"].as_str().unwrap_or("").to_string();
                         let patched = p.level["patches"].get(format!("{}{path}", p.base_prefix())).is_some();
                         let short = path.trim_start_matches("World/0/").to_string();
-                        label(ui, format!("{short}{}", if patched { "  (patched)" } else { "" }), Sel::Base(t.into(), path), false, &mut pick);
+                        let w = what(e);
+                        label(ui, format!("{short}{}{}", if w.is_empty() { String::new() } else { format!("  ·  {w}") }, if patched { "  (patched)" } else { "" }), Sel::Base(t.into(), path), false, &mut pick);
                     }
                 });
             }
@@ -1616,7 +1658,7 @@ impl Browser {
         let (ri, ro) = (removed("items"), removed("objectives"));
         let mut keep = false;
         if ri + ro > 0 {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{ri} base pickup{} and {ro} objective{} removed (the template's gears and key)", if ri == 1 { "" } else { "s" }, if ro == 1 { "" } else { "s" }))
                     .on_hover_text("remove: the pickups never spawn and the objectives don't show (Port_Level.c); the triggers that counted them are left out of base triggers");
                 let busy = self.level.edit.keep_making.is_some();
@@ -1719,6 +1761,7 @@ impl Browser {
     }
 
     fn inspect_own(&mut self, ui: &mut egui::Ui, kind: &str, name: &str) {
+        let advanced = self.level.edit.advanced;
         ui.heading(format!("{name}"));
         ui.label(egui::RichText::new(format!("level://{kind}/{name}")).monospace().weak());
         self.delete_row(ui, &format!("level://{kind}/{name}"));
@@ -1789,11 +1832,36 @@ impl Browser {
                     ui.label("quadrant");
                     ui.label(v["quad"].to_string()).on_hover_text("the streaming region it is in (found when it moves)");
                     ui.end_row();
-                    for (k, tip) in [("id", "the item in the world's item pack (0..)"), ("respawn", "ms before it comes back once taken, 0: never")] {
-                        ui.label(k);
-                        let mut x = v[k].as_i64().unwrap_or(0);
-                        if ui.add(egui::DragValue::new(&mut x).range(0..=600000)).on_hover_text(tip).changed() {
-                            v[k] = json!(x);
+                    let id = v["id"].as_i64().unwrap_or(0);
+                    ui.label("pickup");
+                    ui.vertical(|ui| {
+                        if let Some(to) = pickup_menu(ui, &items::label(id), "what a car gets here") {
+                            v["id"] = json!(to);
+                            changed = true;
+                        }
+                        let does = items::by_id(id).map(|i| i.group.does()).unwrap_or("a pickup a mod adds");
+                        if !does.is_empty() {
+                            ui.label(egui::RichText::new(does).small().weak());
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("comes back");
+                    ui.horizontal(|ui| {
+                        let mut s = v["respawn"].as_f64().unwrap_or(0.0) / 1000.0;
+                        if ui.add(egui::DragValue::new(&mut s).range(0.0..=600.0).speed(0.5).suffix(" s")).on_hover_text("seconds after it is taken; 0: never").changed() {
+                            v["respawn"] = json!((s * 1000.0).round() as i64);
+                            changed = true;
+                        }
+                        if s == 0.0 {
+                            ui.label(egui::RichText::new("never").small().weak());
+                        }
+                    });
+                    ui.end_row();
+                    if advanced || items::by_id(id).is_none() {
+                        ui.label("number");
+                        let mut x = id;
+                        if ui.add(egui::DragValue::new(&mut x).range(0..=65535)).on_hover_text("the pickup's pack in the game's item archive (HW_Items)").changed() {
+                            v["id"] = json!(x);
                             changed = true;
                         }
                         ui.end_row();
@@ -2522,6 +2590,43 @@ fn trigger_editor(ui: &mut egui::Ui, v: &mut Value, schema: &Value, cands: &[(St
     changed
 }
 
+/// The pickups by group and name (items.rs): the number of the one clicked.
+pub(crate) fn pickup_groups(ui: &mut egui::Ui) -> Option<i64> {
+    let mut picked = None;
+    for g in items::Group::ALL {
+        ui.menu_button(g.title(), |ui| {
+            ui.set_min_width(250.0);
+            if !g.does().is_empty() {
+                ui.label(egui::RichText::new(g.does()).small().weak());
+                ui.separator();
+            }
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                for i in items::of(g) {
+                    let mut text = egui::text::LayoutJob::default();
+                    text.append(i.name, 0.0, egui::TextFormat { color: ui.visuals().text_color(), ..Default::default() });
+                    if !i.note.is_empty() {
+                        text.append(&format!("   {}", i.note), 0.0, egui::TextFormat { color: ui.visuals().weak_text_color(), font_id: egui::FontId::proportional(11.5), ..Default::default() });
+                    }
+                    let r = ui.button(text);
+                    let r = if i.placed { r } else { r.on_hover_text("in the game's files, but none of its levels has one") };
+                    if r.clicked() {
+                        picked = Some(i.id as i64);
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
+    picked
+}
+
+/// A button that says which pickup, and opens the list of them.
+pub(crate) fn pickup_menu(ui: &mut egui::Ui, now: &str, tip: &str) -> Option<i64> {
+    let r = ui.menu_button(format!("{now}  ⏷"), pickup_groups);
+    r.response.on_hover_text(tip);
+    r.inner.flatten()
+}
+
 /// The kinds of a parameter list's items, by name (from the layout: [kind, name, ...]).
 fn item_kinds(layout: &Value, out: &mut HashMap<String, String>) {
     if let Some(a) = layout.as_array() {
@@ -2664,12 +2769,12 @@ pub(crate) fn new_level_worlds(list: &[crate::world_ui::WorldEntry], mode: &str)
         .iter()
         .filter(|w| w.mode == prog)
         .enumerate()
-        .map(|(i, w)| NewWorld { label: w.name.clone(), hover: format!("the retail {mode} level on {}", w.world), world: w.world.clone(), extends: first + i as u32, template: false })
+        .map(|(i, w)| NewWorld { label: format!("{} ({})", w.title, w.name), hover: format!("the retail {mode} level on {}", w.world), world: w.world.clone(), extends: first + i as u32, template: false })
         .collect();
     if mode != "joyride" {
         for (i, w) in list.iter().filter(|w| w.mode == "joyride").enumerate() {
             out.push(NewWorld {
-                label: format!("{} (Joyride world {})", w.name, i + 1),
+                label: format!("{} ({}), as an empty stage", w.title, w.name),
                 hover: format!("Joyride world {} ({}): its open world as the stage of a {mode} level", i + 1, w.world),
                 world: w.world.clone(),
                 extends: first,

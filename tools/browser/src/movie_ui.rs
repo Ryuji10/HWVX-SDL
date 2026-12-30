@@ -495,6 +495,20 @@ impl Browser {
         self.media.view = View::Movie;
     }
 
+    /// A video file: played here if it is one of the game's kinds, else in the system's player.
+    pub(crate) fn open_video(&mut self, p: &std::path::Path) {
+        match movie::kind_of(p) {
+            Some(kind) => {
+                let bytes = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                self.open_movie(MovieFile { name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), path: p.to_path_buf(), kind, bytes }, false);
+            }
+            None => match hwvx_browser::media::open_external(p) {
+                Ok(()) => self.note(format!("opened {} in your video player", p.display())),
+                Err(e) => self.fail(e),
+            },
+        }
+    }
+
     pub(crate) fn movie_list(&mut self, ui: &mut egui::Ui) {
         self.movies_refresh(false);
         self.movies_take_probes();
@@ -512,19 +526,7 @@ impl Browser {
         });
         if ask {
             self.ask_then(choose_video, |b, r| match r {
-                Ok(Some(p)) => {
-                    let p = PathBuf::from(p);
-                    match movie::kind_of(&p) {
-                        Some(kind) => {
-                            let bytes = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-                            b.open_movie(MovieFile { name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), path: p, kind, bytes }, false);
-                        }
-                        None => match hwvx_browser::media::open_external(&p) {
-                            Ok(()) => b.note(format!("opened {} in your video player", p.display())),
-                            Err(e) => b.fail(e),
-                        },
-                    }
-                }
+                Ok(Some(p)) => b.open_video(std::path::Path::new(&p)),
                 Ok(None) => {}
                 Err(e) => b.fail(e),
             });
@@ -699,7 +701,7 @@ impl Browser {
         let Some((name, at)) = self.movies.script.clone() else { return true };
         if !self.movies.script_done {
             self.movies.script_done = true;
-            self.movies.tab = true;
+            self.go(crate::Page::Media);
             self.movies.audio_tab = false;
             self.movies_refresh(false);
             let n = name.trim_end_matches('!').to_lowercase();

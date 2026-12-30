@@ -748,7 +748,7 @@ pub fn build_world(env: &Env, project: &Path, base_project: &Path, extract_dir: 
     }
     man["source_file"] = json!(out_archive.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default());
     std::fs::write(pdir.parent().unwrap().join("manifest.json"), py::dumps_indent(&man, 2, false)).map_err(|e| Error::io(e.to_string()))?;
-    let exe = env.find_hwvx_x().ok_or_else(|| lerr("hwvx-x not found (target/release/hwvx-x)"))?;
+    let exe = env.find_hwvx_x().ok_or_else(|| lerr("the helper program hwvx-x is missing (it belongs in the editor's folder, beside hwvx-browser)"))?;
     let r = crate::command(&exe)
         .arg("pack")
         .arg(pdir.parent().unwrap())

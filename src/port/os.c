@@ -9,7 +9,9 @@
 #include "swapcheck.h"
 #include <setjmp.h>
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <psapi.h>
 #elif defined(__APPLE__)
@@ -704,8 +706,11 @@ void Port_ProcessMemory(u64 *committed, u64 *resident) {
     {
         PROCESS_MEMORY_COUNTERS_EX pmc;
 
+        SDL_zero(pmc);
+        pmc.cb = sizeof(pmc);
         if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof(pmc))) {
-            *committed = pmc.PrivateUsage;
+            /* (a system that fills only the older, shorter structure leaves PrivateUsage 0) */
+            *committed = pmc.PrivateUsage != 0 ? pmc.PrivateUsage : pmc.PagefileUsage;
             *resident = pmc.WorkingSetSize;
         }
     }

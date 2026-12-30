@@ -55,6 +55,8 @@ typedef struct PortState {
                               * shared 102 (game/ThingManager.c). */
     int engineSounds;        /* 1: the port's engine sounds (graphics.cfg enginesounds=new|original, default new;
                               * HWVX_ENGINESOUNDS=1|0 overrides; enginesnd.c) */
+    int levelMaker;          /* 1: the level maker's panel and keys in Joyride (graphics.cfg levelmaker=on, the launcher's
+                              * Settings > Game; HWVX_LEVELMAKER) */
     int collectEdit;         /* 1: the keys that place hidden pickups (graphics.cfg collectedit=on, the launcher's
                               * Settings; HWVX_COLLECTEDIT overrides; game/Port_Collect.c) */
     int discord;             /* 1: the Discord status (graphics.cfg discord=on, the launcher's Settings;

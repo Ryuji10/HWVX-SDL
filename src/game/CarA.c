@@ -1,5 +1,6 @@
 #include "CarA.h"
 #include "Port_Collect.h"
+#include "Port_OwnLevels.h"
 #include "Port_CarEngine.h"
 #include "AI.h"
 #include "common.h"
@@ -2419,7 +2420,7 @@ s8 CarA_ProcessItemPickup(CarA *car, void *thing) {
         return 0;               /* port: a hidden pickup is for the player alone */
     }
     picked = 0;
-    if (!Port_CollectOwns(item)) {
+    if (!Port_CollectOwns(item) && !Port_OwnLevelOwns(item)) {
         Trigger_ItemPickedUp(car, item);    /* port: (a hidden one is no part of the mission) */
     }
     car->pickupId = def->names.h;
@@ -2556,4 +2557,4 @@ s32 CarA_Invalidate(CarA *car, u32 start, u32 end) {
         return 1;
     }
     return 0;
-}
+}
