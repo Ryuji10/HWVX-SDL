@@ -136,6 +136,7 @@ void VIWaitForRetrace(void) {
 
         SDL_DelayPrecise(wait);
         s_idleNS += wait;
+        Port_RunLogSpare(wait);
         s_nextFrameNS += period;
     } else {
         /* Running behind; don't try to catch up with a burst of frames. */

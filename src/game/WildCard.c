@@ -5,6 +5,7 @@
 #include "CarA.h"
 #include "World.h"
 #include "WildCard.h"
+#include "Port_Gadgets.h"
 
 enum {
     RACK_FLAG_ONE_SLOT = 0x10,  /* WildCardRack.flags: only the current slot */
@@ -27,6 +28,7 @@ s32 WildCardRack_Init(WildCardRack *rack, Vector4 *pos) {
     rack->base.pos = *pos;
     rack->cur = 0;
     rack->noFire = 0;
+    rack->portNext = 0;
     for (i = 0; i < WILDCARD_SLOTS; i++) {
         rack->slots[i].ammo = 0;
         SETP(rack->slots[i].motion.model, NULL);
@@ -76,12 +78,23 @@ s32 WildCardRack_Move(WildCardRack *rack) {
             return 1;
         }
     }
-    if (player != NULL && !(thing->flags & THING_FLAG_RELEASED)) {
+    if (rack->portNext != 0) {      /* port: one of the port's own is being put away; then the next comes out */
+        slot = &rack->slots[rack->cur];
+        rack->portStow += g_fDeltaTimeSec;
+        if (WildCardSlot_Model(slot) == NULL || rack->portStow >= Port_GadgetStowTime(slot)) {
+            if (WildCardSlot_Model(&rack->slots[rack->portNext - 1]) != NULL) {
+                rack->cur = rack->portNext - 1;
+            }
+            rack->slots[rack->cur].scale = 0.0f;
+            rack->portNext = 0;
+        }
+    }
+    if (player != NULL && !(thing->flags & THING_FLAG_RELEASED) && rack->portNext == 0) {
         slot = &rack->slots[rack->cur];
         if (GETP(slot->item) != NULL) {
             s8 ready = 0;
 
-            if (WildCardSlot_Model(slot) != NULL && slot->scale > 0.6f) {
+            if (WildCardSlot_Model(slot) != NULL && slot->scale > (Port_GadgetIs(GETP(slot->item)) ? 0.99f : 0.6f)) {
                 if (GETP(slot->motion.layer.anim)->hasOutro) {
                     ready = slot->motion.layer.phase == 2;
                 } else {
@@ -115,14 +128,20 @@ s32 WildCardRack_Move(WildCardRack *rack) {
                 rack->cur = rack->cur % WILDCARD_SLOTS;
             }
             if (old != rack->cur) {
-                rack->slots[rack->cur].scale = 0.0f;
+                if (Port_GadgetStowTime(slot) > 0.0f) {     /* port: put away first */
+                    rack->portNext = rack->cur + 1;
+                    rack->portStow = 0.0f;
+                    rack->cur = old;
+                } else {
+                    rack->slots[rack->cur].scale = 0.0f;
+                }
             }
         }
     }
     if (GETP(rack->slots[rack->cur].item) != NULL) {
         u8 type;
 
-        rack->slots[rack->cur].scale += 6.0f * g_fDeltaTimeSec;
+        rack->slots[rack->cur].scale += Port_GadgetRise(&rack->slots[rack->cur]) * g_fDeltaTimeSec;   /* port: was 6.0f */
         if (rack->slots[rack->cur].scale > 1.0f) {
             rack->slots[rack->cur].scale = 1.0f;
         }
@@ -197,6 +216,7 @@ s32 WildCardRack_Move(WildCardRack *rack) {
                 mtx = *THING_MTX(thing);
                 mtx.v[3] = GETP(slot->motion.animMatrices)[WildCardSlot_Weapon(slot)->aimBone].v[3];
                 THING_VFN(GETP(rack->target), THING_V_GET_TARGET_POS, GetTargetPosFn)(GETP(rack->target), &pos2);
+                Port_GadgetAimAt(slot, GETP(rack->target), &pos2);      /* port */
                 InverseXformVec(&mtx, &pos2, &local2);
                 angle = -atan2(local2.y, local2.z);
             }
@@ -225,7 +245,8 @@ s32 WildCardRack_Move(WildCardRack *rack) {
                 }
             }
         }
-        if (WildCardSlot_Model(&rack->slots[rack->cur]) != NULL && rack->slots[rack->cur].scale < 1.0f) {
+        if (WildCardSlot_Model(&rack->slots[rack->cur]) != NULL && rack->slots[rack->cur].scale < 1.0f &&
+            !Port_GadgetIs(GETP(rack->slots[rack->cur].item))) {    /* port: (those have a clip of their own) */
             /* popping up: flipped over the x axis until fully out */
             Vector4 axis __attribute__((aligned(16))) = {1.0f, 0.0f, 0.0f, 0.0f};
 
@@ -251,7 +272,7 @@ void WildCardRack_Draw(WildCardRack *rack) {
     if (GETP(slot->motion.model) != NULL) {
         QuaternionToSubMatrix(&rack->base.quat, THING_MTX(&rack->base));
         s = slot->scale;
-        if (s < 1.0f) {
+        if (s < 1.0f && !Port_GadgetIs(GETP(slot->item))) {
             scale = g_identity;
             trans = g_identity;
             scale.v[2].z = s;
@@ -287,6 +308,7 @@ void WildCardRack_Jettison(WildCardRack *rack, u8 slot) {
     u32 i;
 
     if (GETP(rack->slots[slot].motion.model) != NULL) {
+        rack->portNext = 0;
         SETP(rack->slots[slot].item, NULL);
         SETP(rack->slots[slot].motion.model, NULL);
         for (i = 0; i < WILDCARD_SLOTS; i++) {
@@ -307,6 +329,7 @@ void WildCardRack_Add(WildCardRack *rack, ItemRecord *item, s16 count) {
     u32 i;
     WildCardSlot *s;
 
+    rack->portNext = 0;                 /* port: the new one comes out at once */
     if (rack->base.flags & RACK_FLAG_ONE_SLOT) {
         s = &rack->slots[rack->cur];
         if (GETP(s->item) != NULL) {
@@ -358,6 +381,8 @@ void WildCardRack_Add(WildCardRack *rack, ItemRecord *item, s16 count) {
             s->ammo = weapon->maxAmmo;
         }
         SETP(s->item, item);
+        s->portClip = 0xFF;
+        s->portTime = 0.0f;
         s->motion.layer.blend = 0.0f;
         MotionState_Init(&s->motion, 0);
         model = (MotionAnim *)GETP(s->motion.model);

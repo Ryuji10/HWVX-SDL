@@ -51,8 +51,8 @@ fn every_rule_compiles_on_a_real_world() {
     let root = std::env::var_os("HWVX_RULES_KEEP").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join(format!("hwvx-rules-it-{}", std::process::id())));
     let cache = root.join("base-cache");
     // the start line of the first challenge: a quadrant with pickups; a Joyride world, which has no clock
-    let ch = Ctx { mode: "challenge".into(), car: "base://ch1_l2/world_0/World/0/tileCars/0".into(), base_clock: Some("base://ch1_l2/world_0/World/0/timers/0".into()), base_counter: None, start: Some([-364.6, 2.2, -780.6]), here: [-364.0, 2.2, -700.0], quad: 18, pickups_ok: true };
-    let joy = Ctx { mode: "joyride".into(), car: "base://world1/world_0/World/0/tileCars/0".into(), base_clock: None, base_counter: Some("base://world1/world_0/World/0/variables/0".into()), start: None, here: [-3660.0, 44.0, -1540.0], quad: 20, pickups_ok: true };
+    let ch = Ctx { mode: "challenge".into(), car: "base://ch1_l2/world_0/World/0/tileCars/0".into(), base_clock: Some("base://ch1_l2/world_0/World/0/timers/0".into()), base_counter: None, start: Some([-364.6, 2.2, -780.6]), here: [-364.0, 2.2, -700.0], quad: 18, pickups_ok: true, yaw: 0.0 };
+    let joy = Ctx { mode: "joyride".into(), car: "base://world1/world_0/World/0/tileCars/0".into(), base_clock: None, base_counter: Some("base://world1/world_0/World/0/variables/0".into()), start: None, here: [-3660.0, 44.0, -1540.0], quad: 20, pickups_ok: true, yaw: 0.0 };
     let mut failed = vec![];
     for (cx, mode, extends, world, tag) in [(&ch, "challenge", 39, "worlds_\\sp_\\chal1_\\ch1_l2", "ch"), (&joy, "joyride", 0, "worlds_\\sp_\\joyride_\\world1", "joy")] {
         let mut all = level(&root.join(format!("{tag}-everything")), mode, extends, world, json!("all"));
@@ -71,6 +71,15 @@ fn every_rule_compiles_on_a_real_world() {
                         step(target, cx, tag, "clock_pickup", &|_| {}, 30.0);
                         let names: Vec<String> = target.own("items").iter().map(|(n, _)| n.to_string()).filter(|n| n.starts_with("time_bonus")).collect();
                         step(target, cx, tag, "collect", &|v| drop(v.insert("pickups".into(), json!(names))), 0.0);
+                    }
+                    "race" => {
+                        if target.trigger("laps_done").is_none() {
+                            step(target, cx, tag, "finish", &|_| {}, 60.0);
+                        }
+                        let at = |x: f64| json!([cx.here[0] + x, cx.here[1], cx.here[2] - 60.0]);
+                        target.level["starts"] = json!({"start1": {"pos": at(20.0), "port": 0, "rival": {"does": "race"}}, "start2": {"pos": at(-20.0), "port": 0, "vehicle": 5, "rival": {"does": "race and fight", "speed": 140}}});
+                        target.level["routes"] = json!({"course": {"points": [at(0.0), at(80.0), at(160.0)], "race": true, "loop": true}});
+                        step(target, cx, tag, "race", &|_| {}, 0.0);
                     }
                     id => step(target, cx, tag, id, &|_| {}, 0.0),
                 }

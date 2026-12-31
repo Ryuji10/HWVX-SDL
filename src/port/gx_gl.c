@@ -1208,7 +1208,12 @@ static void GL_Present(void) {
     }
     /* blocks for vsync: let the audio thread run meanwhile */
     Port_InterruptWindowBegin();
-    SDL_GL_SwapWindow(g_port.window);
+    {
+        Uint64 asked = SDL_GetTicksNS();
+
+        SDL_GL_SwapWindow(g_port.window);
+        Port_RunLogWaited(SDL_GetTicksNS() - asked);
+    }
     Port_InterruptWindowEnd();
 }
 

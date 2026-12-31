@@ -44,6 +44,9 @@ one undo step.
 | --- | --- |
 | Laps | the checkpoints become a circuit; the laps given win |
 | Hold the zone | a clock of its own runs only while the car is inside; at zero the level is won |
+| Race the rivals | the first past the finish, or through the laps, wins: a rival that is, and the level is lost |
+| Locked gate | a wall of light closes a road until its key is taken; the camera goes there to show it open |
+| Cutscene in a zone | the first time the car enters the zone time stands still and the camera shows something |
 | Bomb run | taking the Time Bomb starts a fuse; home before it runs out wins |
 | Gadget gate | the zone wins only for a car that holds the gadget |
 

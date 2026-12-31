@@ -55,6 +55,13 @@ mod content_tracks_ui;
 mod level_edit;
 mod level_ui;
 mod rules_ui;
+mod pieces_ui;
+mod gadget_ui;
+mod shop_ui;
+mod scenery_ui;
+mod sky_ui;
+mod paths_ui;
+mod cutscene_ui;
 mod media_ui;
 mod movie_ui;
 mod audio_ui;
@@ -388,6 +395,8 @@ enum Pending {
     Shot,
     /// a skin's menu picture, taken twice
     MenuShot(u8),
+    /// a sheet of the world's objects (scenery_ui.rs)
+    PropSheet,
     Frames,
     Pick,
     Textures(String),
@@ -411,6 +420,9 @@ enum Pending {
     ItemQuad(String),
     AddAt(level_edit::AddKind),
     AddItem([f32; 3], level_edit::AddKind),
+    /// a wall's or a route's next point (paths_ui.rs), and the ground under one of them
+    PathClick,
+    PathGround(String, String, usize, [f32; 4]),
     Lanes,
     Quiet,
 }
@@ -619,6 +631,8 @@ struct Browser {
     mine: game_ui::Mine,
     /// files being dropped (src/drop_ui.rs)
     drop: drop_ui::DropState,
+    gadgets: gadget_ui::GadgetUi,
+    shop: Option<shop_ui::Shop>,
     /// a frame of the window stopped short (a bug): when, to give up if it keeps happening
     slips: Vec<Instant>,
 }
@@ -679,6 +693,8 @@ impl Browser {
             shell: shell::Shell::new(&pref, &game, args.install_to.clone()),
             mine: Default::default(),
             drop: Default::default(),
+            gadgets: Default::default(),
+            shop: None,
             slips: vec![],
             args,
             ctx,
@@ -863,6 +879,7 @@ impl Browser {
                     Pending::Ground => self.ground_reply(None),
                     Pending::EditMove => self.edit_move_reply(None),
                     Pending::MenuShot(_) => self.menu_shot(1, false),
+                    Pending::PropSheet => self.sheet_reply(None),
                     _ => {}
                 }
             }
@@ -966,6 +983,10 @@ impl Browser {
                 self.level_refused(&e);
                 continue;
             }
+            if let Pending::PropSheet = why {
+                self.sheet_reply(ok.then_some(r));
+                continue;
+            }
             if let Pending::MenuShot(k) = why {
                 self.menu_shot(k, ok);
                 continue;
@@ -1045,7 +1066,9 @@ impl Browser {
                         let w = w.clone();
                         self.world_status(&w);
                         if let (Some(name), Some(c)) = (w["world"].as_str(), r.get("camera")) {
-                            self.world.cameras.insert(name.to_string(), c.clone());
+                            if !c["cutscene"].is_object() {
+                                self.world.cameras.insert(name.to_string(), c.clone());
+                            }
                         }
                     }
                     if let Some(f) = r.get("frames") {
@@ -1106,7 +1129,7 @@ impl Browser {
                 why @ (Pending::Textures(_) | Pending::Sounds(_) | Pending::Texture(_) | Pending::Sound(_) | Pending::Play(_)) => {
                     self.media_reply(why, r)
                 }
-                Pending::Ground | Pending::EditMove | Pending::MenuShot(_) => {}
+                Pending::Ground | Pending::EditMove | Pending::MenuShot(_) | Pending::PropSheet => {}
                 Pending::Records(t) => {
                     self.level.edit.base.insert(t, r["records"].as_array().cloned().unwrap_or_default());
                 }
@@ -1127,6 +1150,8 @@ impl Browser {
                 Pending::ItemQuad(name) => self.item_quad_reply(&name, r),
                 Pending::AddAt(kind) => self.add_at_reply(kind, r),
                 Pending::AddItem(pos, kind) => self.add_item_reply(pos, kind, r),
+                Pending::PathClick => self.path_click_reply(r),
+                Pending::PathGround(kind, name, i, at) => self.path_ground_reply(&kind, &name, i, at, r),
                 Pending::Lanes => self.lanes_reply(r),
                 Pending::Shot => self.toast(format!("Saved {}", r["path"].as_str().unwrap_or("")), false),
                 Pending::Quiet => {}
@@ -1774,7 +1799,9 @@ impl Browser {
         let numbers = self.shell.technical || self.shell.page == Page::Files;
         let status_h = if numbers { ui.text_style_height(&egui::TextStyle::Body) + 6.0 } else { 0.0 };
         let full = ui.available_rect_before_wrap();
-        let rect = egui::Rect::from_min_max(full.min, egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 16.0)));
+        let area = egui::Rect::from_min_max(full.min, egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 16.0)));
+        // (a cutscene is seen in the shape of the game's screen)
+        let rect = if self.level_editing() { self.cut_frame(area) } else { area };
         let id = egui::Id::unique("hwvx-preview");
         let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
         let mut fly_events = Vec::new();
@@ -1828,8 +1855,8 @@ impl Browser {
         }
 
         // the picture (stretched while the size settles)
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, egui::Color32::from_rgb(0x30, 0x34, 0x3C));
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 0.0, if rect == area { egui::Color32::from_rgb(0x30, 0x34, 0x3C) } else { egui::Color32::from_rgb(0x10, 0x12, 0x16) });
         let nothing = self.outline.is_none() && self.world.status.is_null() && !self.args.viewer_window;
         if let Some(t) = p.texture.as_ref().filter(|_| !nothing) {
             painter.image(t.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
@@ -1844,6 +1871,10 @@ impl Browser {
                 "Pick something on the left."
             }, egui::FontId::proportional(14.0), ui.visuals().weak_text_color());
         }
+        if !nothing && editing {
+            self.cut_overlay(&painter, rect);
+        }
+        let p = &mut self.preview;
         if resp.has_focus() {
             painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
         }
@@ -1937,6 +1968,7 @@ impl Browser {
             }
         }
         let typing = ctx.memory(|m| m.focused().is_some_and(|f| f != id));
+        let mut look = false;
         if (resp.has_focus() || resp.hovered()) && !typing {
             use egui::Key;
             for (key, name) in [
@@ -1954,6 +1986,10 @@ impl Browser {
                 (Key::G, "g"),
             ] {
                 if ui.input(|i| i.key_pressed(key)) {
+                    if key == Key::F && editing {
+                        look = true;
+                        continue;
+                    }
                     p.events.push(json!({"type": "key", "key": name}));
                 }
             }
@@ -1969,7 +2005,7 @@ impl Browser {
         let stats = p.stats.clone();
         let events = std::mem::take(&mut p.events);
         let image_h = p.size[1];
-        let line = egui::Rect::from_min_max(egui::pos2(full.min.x, rect.max.y), full.max);
+        let line = egui::Rect::from_min_max(egui::pos2(full.min.x, area.max.y), full.max);
         if numbers {
           ui.scope_builder(egui::UiBuilder::new().max_rect(line), |ui| {
             ui.horizontal(|ui| {
@@ -1991,8 +2027,14 @@ impl Browser {
             self.preview.asking = true;
             self.request("frames", json!({"width": want[0], "height": want[1]}), Pending::Frames);
         }
+        if (!events.is_empty() || pick.is_some()) && self.cut_playing().is_some() {
+            self.cut_stop(); // (a hand on the camera: the scene lets go of it)
+        }
         if !events.is_empty() {
             self.request("input", json!({"height": image_h, "events": events}), Pending::Camera);
+        }
+        if look {
+            self.look_at_selected();
         }
         if let Some(pk) = pick {
             if editing {
@@ -2017,7 +2059,7 @@ impl Browser {
 
     /// status every second (four times a second while a song plays): the readback's stats, the audio.
     fn poll_status(&mut self, ctx: &egui::Context) {
-        let every = if self.media.audio["song"] == true { Duration::from_millis(250) } else { Duration::from_secs(1) };
+        let every = if self.cut_playing().is_some() { Duration::from_millis(80) } else if self.media.audio["song"] == true { Duration::from_millis(250) } else { Duration::from_secs(1) };
         if self.viewer.is_some() && self.preview.stats_t.elapsed() >= every {
             self.preview.stats_t = Instant::now();
             self.request("status", json!({}), Pending::Camera);
@@ -2159,6 +2201,8 @@ impl Browser {
             }
             _ => self.view_page(ui, page),
         }
+        self.gadget_windows(&ctx);
+        self.shop_window(&ctx);
         self.drop_window(&ctx);
         self.toasts(&ctx);
         self.poll_status(&ctx);

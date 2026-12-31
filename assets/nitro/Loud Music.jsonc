@@ -1,0 +1,13 @@
+// Turn it up.
+{
+    "flame": {
+        "colors": ["#ff3296", "#ffc828", "#ffffff"],
+        "picture": "Note.png",
+        "size": 2.2,
+        "upright": true,
+        "smoke": "#3cc8ff"
+    },
+    "trail": {
+        "picture": "Note Trail.png"
+    }
+}

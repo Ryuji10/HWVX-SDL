@@ -457,6 +457,8 @@ u32 Gfx_FontManager_Print(char *str, u32 id, u8 blendMode, f32 x, f32 y, f32 spa
 void Gfx_FontManager_PrintParagraph(char *str, u32 maxChars, s32 id, u8 blendMode, s32 align, f32 *scale, f32 x, f32 y, f32 spacing, f32 width, f32 height, f32 lineSpacing);
 void Gfx_FontManager_PrintScale(char *str, s32 id, f32 *scale, u8 blendMode, f32 x, f32 y, f32 spacing);
 s32 Gfx_FontManager_ReleaseFont(s32 id);
+s32 Port_FontForText(void);     /* port: a font loaded now, for a line of text of the port's own; -1: none */
+f32 Port_FontText(s32 id, const char *text, size_t len, f32 tall, f32 x, f32 y, int print);     /* how wide it is */
 void Gfx_FontManager_SetCharacterSpacing(s32 id, u8 c, f32 x, f32 y);
 void Gfx_SetDebugFont(s16 font);
 
@@ -546,6 +548,7 @@ u32 Gfx_AddWorldMatrixState_NonCached(void *matrix);
 void * Gfx_Begin_GroupQuadFlat(u16 tex, u16 blendMode, u8 unused2);
 void * Gfx_Begin_GroupTriFlat(u16 tex, u16 blendMode, u8 unused2);
 void * Gfx_Begin_GroupTriShaded(u16 tex, u16 blendMode, u8 unused2);
+int Gfx_PortRoomForTris(void);     /* port */
 s32 Gfx_DisplayList_Create(void);
 void Gfx_DisplayList_Destroy(void);
 void Gfx_End_GroupTri(s32 n);

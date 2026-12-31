@@ -2,6 +2,7 @@
  * through a grid of cells (VolumeHolder) listing the volumes of each type
  * touching the cell. Used for force boxes, reverb and fog zones, and by the
  * airbox triggers. */
+#include "Port_Daylight.h"
 #include "common.h"
 #include "World.h"
 
@@ -252,9 +253,16 @@ void VolumeManager_SetFogLevel(Vector4 *point) {
     s32 i;
     s32 cell;
     GXColor color;
-    GXColor worldColor;
+    f32 nearDistance;           /* port: the fog as it is to be, a level's time of day in it (Port_Daylight.c) */
+    f32 farDistance;
+    u8 type;
+    int inside = 0;
 
     settings = GETP(WORLD()->gameData);
+    color = *GETP(settings->fogColor);
+    type = settings->fogType;
+    nearDistance = settings->fogNear;
+    farDistance = settings->fogFar;
     cell = VolumeManager_GetCell(VOLUME_HOLDER, point);
     count = VOLUME_HOLDER != NULL ? GETP(VOLUME_HOLDER->cells)[cell].lists[VOLUME_FOG].count : 0;
     for (i = 0; i < count; i++) {
@@ -262,23 +270,20 @@ void VolumeManager_SetFogLevel(Vector4 *point) {
         if (VolumeManager_IsPointInVolume(point, volume)) {
             VolumeFog *fog = GETP(volume->data);
 
-            if (*(u32 *)&fog->color != fogColor || fogType != fog->type || fogNearDistance != fog->nearDistance || fogFarDistance != fog->farDistance) {
-                color = fog->color;
-                Gfx_SetFog(&color, fog->type, fog->nearDistance, fog->farDistance);
-                fogColor = *(u32 *)&fog->color;
-                fogType = fog->type;
-                fogNearDistance = fog->nearDistance;
-                fogFarDistance = fog->farDistance;
-            }
-            return;
+            color = fog->color;
+            type = fog->type;
+            nearDistance = fog->nearDistance;
+            farDistance = fog->farDistance;
+            inside = 1;
+            break;
         }
     }
-    if (*(u32 *)GETP(settings->fogColor) != fogColor || fogType != settings->fogType || fogNearDistance != settings->fogNear || fogFarDistance != settings->fogFar) {
-        worldColor = *GETP(settings->fogColor);
-        Gfx_SetFog(&worldColor, settings->fogType, settings->fogNear, settings->fogFar);
-        fogColor = *(u32 *)GETP(settings->fogColor);
-        fogType = settings->fogType;
-        fogNearDistance = settings->fogNear;
-        fogFarDistance = settings->fogFar;
+    Port_DaylightFog(&color.r, &nearDistance, &farDistance, inside);
+    if (*(u32 *)&color != fogColor || fogType != type || fogNearDistance != nearDistance || fogFarDistance != farDistance) {
+        Gfx_SetFog(&color, type, nearDistance, farDistance);
+        fogColor = *(u32 *)&color;
+        fogType = type;
+        fogNearDistance = nearDistance;
+        fogFarDistance = farDistance;
     }
 }

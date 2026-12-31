@@ -9,7 +9,8 @@
  * and a crash in it nothing at all (the editor's 3D view "stopped with no error line").
  * Port_RunLogOpen keeps the log, installs the crash handlers and notes the machine (the
  * graphics card, its memory); Port_RunLogFrame adds a line a minute with the memory in use,
- * the game's own and the graphics card's, so a leak shows as numbers that climb.
+ * the game's own and the graphics card's, so a leak shows as numbers that climb, and one
+ * every 20 s with the frame rate.
  *
  * The graphics device taken away under the game (Windows restarting a driver that stopped
  * answering, a driver update, another program's fault) ends here too: Port_DeviceLost says
@@ -640,10 +641,58 @@ void Port_RunLogClose(void) {
     }
 }
 
+/* "speed": how fast it ran since the last such line, its longest frame, what of a frame the
+ * program worked and what it waited for the graphics card, and how large a picture that drew. */
+#define SPEED_EVERY 20000u
+static struct {
+    Uint64 last, from, waited, spare, longest;
+    u32 frames;
+} s_speed;
+
+void Port_RunLogWaited(uint64_t ns) {
+    s_speed.waited += ns;
+}
+
+void Port_RunLogSpare(uint64_t ns) {
+    s_speed.spare += ns;
+}
+
+static void Speed(void) {
+    extern void GX_PortEfbSize(int *w, int *h);
+    Uint64 now = SDL_GetTicksNS(), took = now - s_speed.last;
+
+    if (s_speed.last != 0 && took > s_speed.longest) {
+        s_speed.longest = took;
+    }
+    s_speed.last = now;
+    if (s_speed.from == 0) {
+        s_speed.from = now;
+        s_speed.waited = s_speed.spare = 0;
+    } else {
+        s_speed.frames++;
+    }
+    if (now - s_speed.from >= SPEED_EVERY * 1000000ull && s_speed.frames != 0) {
+        f64 each = (f64)(now - s_speed.from) / s_speed.frames / 1e6;
+        f64 waited, spare;
+        int w, h;
+
+        GX_PortEfbSize(&w, &h);
+        waited = (f64)s_speed.waited / s_speed.frames / 1e6;
+        spare = (f64)s_speed.spare / s_speed.frames / 1e6;
+        Port_Log("speed: %.0f fps, longest frame %.0f ms; a frame's %.1f ms: %.1f working, %.1f waiting for the graphics card, "
+                 "%.1f to spare; picture %d x %d", 1000.0 / each, (f64)s_speed.longest / 1e6, each, each - waited - spare, waited,
+                 spare, w, h);
+        s_speed.from = now;
+        s_speed.waited = s_speed.spare = s_speed.longest = 0;
+        s_speed.frames = 0;
+    }
+}
+
 void Port_RunLogFrame(void) {
     u32 now;
 
     r.frames++;
+    Speed();
     if (r.testCrash >= 0 && r.frames >= (u32)r.testCrash) {
         volatile int *bad = NULL;
 

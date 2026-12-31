@@ -9,6 +9,8 @@ enum { FILE_IDLE, FILE_QUEUED, FILE_READY, FILE_BAD };
 
 typedef struct RepFile {
     char *path;
+    const u8 *data;             /* or the file itself, `size` bytes */
+    size_t size;
     int state;                  /* FILE_*; s.lock */
     GXTexRepImage img;
 } RepFile;
@@ -16,6 +18,8 @@ typedef struct RepFile {
 typedef struct Job {
     struct Job *next;
     char *path;
+    const u8 *data;
+    size_t size;
     int file;
     u32 generation;
     u8 *alpha;
@@ -38,6 +42,11 @@ static struct {
     u32 generation;
     Job *first, *last;
     u32 readyBytes;
+    RepFile own;                /* GX_TEXREP_OWN */
+    u32 ownImage;               /* its texture, 0: none */
+    u32 ownGeneration;
+    u8 rows[64][3];             /* its colours, top to bottom; rowsOk: read */
+    int rowsOk;
 } s;
 
 static RepSlot *s_slots;
@@ -45,6 +54,14 @@ static u32 s_numSlots;          /* a power of two */
 u32 g_gxTexReps;
 
 /* ---- addresses ------------------------------------------------------------- */
+
+static RepFile *FileOf(int file) {
+    return file == GX_TEXREP_OWN && s.ownImage != 0 ? &s.own : file >= 0 && file < s.count ? &s.files[file] : NULL;
+}
+
+static u32 GenerationOf(int file) {
+    return file == GX_TEXREP_OWN ? s.ownGeneration : s.generation;
+}
 
 static u32 SlotOf(u32 image) {
     return (image * 0x9E3779B1u >> 7) & (s_numSlots - 1);
@@ -74,7 +91,7 @@ static int Rebuild(u32 size, const void *owner) {
     }
     s_slots = slots;
     s_numSlots = size;
-    g_gxTexReps = 0;
+    g_gxTexReps = s.ownImage != 0;
     for (i = 0; i < n; i++) {
         if (old[i].image != 0 && (owner == NULL || old[i].owner != owner)) {
             Put(old[i].image, old[i].file, old[i].owner);
@@ -111,6 +128,12 @@ int GX_TexRepFind(u32 image) {
     if (g_gxTexReps == 0 || image == 0) {
         return 0;
     }
+    if (image == s.ownImage) {
+        return GX_TEXREP_OWN + 1;
+    }
+    if (s_slots == NULL) {
+        return 0;
+    }
     for (i = SlotOf(image); s_slots[i].image != 0; i = (i + 1) & (s_numSlots - 1)) {
         if (s_slots[i].image == image) {
             return s_slots[i].file + 1;
@@ -120,11 +143,13 @@ int GX_TexRepFind(u32 image) {
 }
 
 const char *GX_TexRepPath(int file) {
-    return file >= 0 && file < s.count ? s.files[file].path : NULL;
+    const RepFile *f = FileOf(file);
+
+    return f != NULL ? f->path : NULL;
 }
 
 u32 GX_TexRepKey(int file) {
-    return ((u32)file * 0x9E3779B1u ^ s.generation * 0x85EBCA6Bu) | 1;
+    return ((u32)file * 0x9E3779B1u ^ GenerationOf(file) * 0x85EBCA6Bu) | 1;
 }
 
 /* ---- reading a file --------------------------------------------------------- */
@@ -189,16 +214,72 @@ static void Recolour(u8 *px, size_t n, const u8 lut[256]) {
     }
 }
 
+/* The own picture as a surface: a JPEG too, and one larger than GX_TEXREP_MAX_SIDE halved until it fits. */
+static SDL_Surface *ReadOwn(const Job *job) {
+    int w = 0, h = 0;
+    u8 *px = Port_PictureDecode(job->path, job->data, job->size, &w, &h);
+    SDL_Surface *surf;
+
+    while (px != NULL && (w > GX_TEXREP_MAX_SIDE || h > GX_TEXREP_MAX_SIDE)) {
+        u8 *half = SDL_malloc((size_t)SDL_max(w / 2, 1) * SDL_max(h / 2, 1) * 4);
+
+        if (half != NULL) {
+            Halve(px, w, h, half);
+        }
+        SDL_free(px);
+        px = half;
+        w = SDL_max(w / 2, 1);
+        h = SDL_max(h / 2, 1);
+    }
+    if (px == NULL) {
+        return NULL;
+    }
+    surf = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
+    if (surf != NULL) {
+        int y;
+
+        for (y = 0; y < h; y++) {
+            SDL_memcpy((u8 *)surf->pixels + (size_t)y * surf->pitch, px + (size_t)y * w * 4, (size_t)w * 4);
+        }
+    }
+    SDL_free(px);
+    return surf;
+}
+
+/* Its colours by row, for GX_TexRepOwnRow. */
+static void Rows(const SDL_Surface *surf, u8 rows[64][3]) {
+    int r, x, y, c;
+
+    for (r = 0; r < 64; r++) {
+        int y0 = r * surf->h / 64, y1 = SDL_max((r + 1) * surf->h / 64, y0 + 1);
+        u64 sum[3] = { 0, 0, 0 }, n = 0;
+
+        for (y = y0; y < y1; y += SDL_max((y1 - y0) / 4, 1)) {
+            const u8 *p = (const u8 *)surf->pixels + (size_t)y * surf->pitch;
+
+            for (x = 0; x < surf->w; x += 4, n++) {
+                for (c = 0; c < 3; c++) {
+                    sum[c] += p[x * 4 + c];
+                }
+            }
+        }
+        for (c = 0; c < 3; c++) {
+            rows[r][c] = (u8)(sum[c] / SDL_max(n, 1));
+        }
+    }
+}
+
 static int Read(const Job *job, GXTexRepImage *out) {
 #if SDL_VERSION_ATLEAST(3, 4, 0)
-    SDL_Surface *surf = SDL_LoadPNG(job->path), *rgba;
+    SDL_Surface *surf = job->file == GX_TEXREP_OWN ? ReadOwn(job) : SDL_LoadPNG(job->path), *rgba;
     int w, h, y;
     size_t texels = 0;
     u8 *p, *base, root[256], square[256];
 
     SDL_zerop(out);
     if (surf == NULL) {
-        Port_Log("texture pack: %s: %s", job->path, SDL_GetError());
+        Port_Log("%s: %s: %s", job->file == GX_TEXREP_OWN ? "sky" : "texture pack", job->path != NULL ? job->path : "(built in)",
+                 job->file == GX_TEXREP_OWN ? "not a PNG or JPEG picture" : SDL_GetError());
         return 0;
     }
     if (surf->w < 1 || surf->h < 1 || surf->w > GX_TEXREP_MAX_SIDE || surf->h > GX_TEXREP_MAX_SIDE) {
@@ -210,6 +291,17 @@ static int Read(const Job *job, GXTexRepImage *out) {
     SDL_DestroySurface(surf);
     if (rgba == NULL) {
         return 0;
+    }
+    if (job->file == GX_TEXREP_OWN) {
+        u8 rows[64][3];
+
+        Rows(rgba, rows);
+        SDL_LockMutex(s.lock);
+        if (job->generation == s.ownGeneration) {
+            SDL_memcpy(s.rows, rows, sizeof(s.rows));
+            s.rowsOk = 1;
+        }
+        SDL_UnlockMutex(s.lock);
     }
     out->w = rgba->w;
     out->h = rgba->h;
@@ -271,9 +363,9 @@ static int Read(const Job *job, GXTexRepImage *out) {
 
 /* A job's end, under the lock: kept if the pack is still the same. */
 static void Finish(Job *job, GXTexRepImage *img, int ok) {
-    if (job->generation == s.generation && job->file < s.count) {
-        RepFile *f = &s.files[job->file];
+    RepFile *f = FileOf(job->file);
 
+    if (job->generation == GenerationOf(job->file) && f != NULL) {
         f->img = *img;
         f->state = ok ? FILE_READY : FILE_BAD;
         s.readyBytes += img->texels * 4;
@@ -347,6 +439,7 @@ static int Sync(void) {
 /* ---- the files --------------------------------------------------------------- */
 
 void GX_TexRepFiles(const char *const *paths, int count) {
+    Job *own = NULL;
     int i;
 
     if (!Start()) {
@@ -357,11 +450,18 @@ void GX_TexRepFiles(const char *const *paths, int count) {
         Job *job = s.first;
 
         s.first = job->next;
+        if (job->file == GX_TEXREP_OWN) {       /* no pack's: it stays */
+            job->next = own;
+            own = job;
+            continue;
+        }
         SDL_free(job->alpha);
         SDL_free(job->path);
         SDL_free(job);
     }
-    s.last = NULL;
+    s.first = own;
+    for (s.last = own; s.last != NULL && s.last->next != NULL; s.last = s.last->next) {
+    }
     for (i = 0; i < s.count; i++) {
         SDL_free(s.files[i].path);
         SDL_free(s.files[i].img.px);
@@ -370,7 +470,7 @@ void GX_TexRepFiles(const char *const *paths, int count) {
     s.files = count > 0 ? SDL_calloc((size_t)count, sizeof(*s.files)) : NULL;
     s.count = s.files != NULL ? count : 0;
     s.generation++;
-    s.readyBytes = 0;
+    s.readyBytes = s.own.state == FILE_READY ? s.own.img.texels * 4 : 0;
     for (i = 0; i < s.count; i++) {
         s.files[i].path = SDL_strdup(paths[i]);
     }
@@ -378,17 +478,17 @@ void GX_TexRepFiles(const char *const *paths, int count) {
     if (s_slots != NULL) {
         SDL_memset(s_slots, 0, s_numSlots * sizeof(*s_slots));
     }
-    g_gxTexReps = 0;
+    g_gxTexReps = s.ownImage != 0;
 }
 
 int GX_TexRepWants(int file) {
     int wants;
 
-    if (file < 0 || file >= s.count) {
+    if (FileOf(file) == NULL) {
         return 0;
     }
     SDL_LockMutex(s.lock);
-    wants = s.files[file].state == FILE_IDLE && s.readyBytes < MAX_READY;
+    wants = FileOf(file)->state == FILE_IDLE && s.readyBytes < MAX_READY;
     SDL_UnlockMutex(s.lock);
     return wants;
 }
@@ -398,16 +498,18 @@ const GXTexRepImage *GX_TexRepTake(int file, u8 *alpha, int aw, int ah, int look
     const GXTexRepImage *img = NULL;
     Job *job = NULL;
 
-    if (file < 0 || file >= s.count) {
+    if (FileOf(file) == NULL) {
         SDL_free(alpha);
         return NULL;
     }
     SDL_LockMutex(s.lock);
-    f = &s.files[file];
+    f = FileOf(file);
     if (f->state == FILE_IDLE && s.readyBytes < MAX_READY && (job = SDL_calloc(1, sizeof(*job))) != NULL) {
-        job->path = SDL_strdup(f->path);
+        job->path = f->path != NULL ? SDL_strdup(f->path) : NULL;
+        job->data = f->data;
+        job->size = f->size;
         job->file = file;
-        job->generation = s.generation;
+        job->generation = GenerationOf(file);
         job->alpha = alpha;
         job->aw = aw;
         job->ah = ah;
@@ -440,11 +542,11 @@ const GXTexRepImage *GX_TexRepTake(int file, u8 *alpha, int aw, int ah, int look
 void GX_TexRepDone(int file) {
     RepFile *f;
 
-    if (file < 0 || file >= s.count) {
+    if (FileOf(file) == NULL) {
         return;
     }
     SDL_LockMutex(s.lock);
-    f = &s.files[file];
+    f = FileOf(file);
     if (f->state == FILE_READY) {
         s.readyBytes -= f->img.texels * 4;
         SDL_free(f->img.px);
@@ -452,4 +554,50 @@ void GX_TexRepDone(int file) {
         f->state = FILE_IDLE;
     }
     SDL_UnlockMutex(s.lock);
+}
+
+/* ---- the one of our own ------------------------------------------------------- */
+
+void GX_TexRepOwn(void *image, const char *path, const u8 *data, size_t size) {
+    if (!Start()) {
+        return;
+    }
+    SDL_LockMutex(s.lock);
+    if (s.own.state == FILE_READY) {
+        s.readyBytes -= s.own.img.texels * 4;
+    }
+    SDL_free(s.own.img.px);
+    SDL_free(s.own.path);
+    SDL_zero(s.own);
+    s.ownGeneration++;
+    s.rowsOk = 0;
+    g_gxTexReps -= s.ownImage != 0;
+    s.ownImage = image != NULL ? HND(image) : 0;
+    g_gxTexReps += s.ownImage != 0;
+    if (image != NULL) {
+        s.own.path = path != NULL ? SDL_strdup(path) : NULL;
+        s.own.data = data;
+        s.own.size = size;
+    }
+    SDL_UnlockMutex(s.lock);
+}
+
+int GX_TexRepOwnRow(f32 y0, f32 y1, u8 rgb[3]) {
+    int a = SDL_clamp((int)(y0 * 64.0f), 0, 63), b = SDL_clamp((int)(y1 * 64.0f), a, 63), r, c, ok;
+
+    if (!s.started) {
+        return 0;
+    }
+    SDL_LockMutex(s.lock);
+    ok = s.rowsOk;
+    for (c = 0; ok && c < 3; c++) {
+        u32 sum = 0;
+
+        for (r = a; r <= b; r++) {
+            sum += s.rows[r][c];
+        }
+        rgb[c] = (u8)(sum / (u32)(b - a + 1));
+    }
+    SDL_UnlockMutex(s.lock);
+    return ok;
 }

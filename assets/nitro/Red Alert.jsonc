@@ -1,0 +1,6 @@
+// Red all the way in.
+{
+    "flame": {
+        "colors": ["#c80000", "#ff2a1a", "#ffd8c8"]
+    }
+}

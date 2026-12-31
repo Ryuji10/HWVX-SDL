@@ -398,6 +398,7 @@ void CarA_ComputeSuspensionForces(void *thing) {
     f32 spin;
     f32 ny;
     s8 damperTick;
+    f32 moved;
 
     rollScale = 0.0f;
     numSlipping = 0;
@@ -464,8 +465,10 @@ void CarA_ComputeSuspensionForces(void *thing) {
         break;
     }
     base = -(1.0f - base);
-    car->damperTickTime += g_fDeltaTimeSec;
-    damperTick = car->damperTickTime >= CARA_DAMPER_TICK;
+    /* port: how long the car has moved since the last damper sample: the frames
+     * before this one, whose own step is still to come */
+    moved = car->damperTickTime;
+    damperTick = moved >= CARA_DAMPER_TICK || g_fDeltaTimeSec >= CARA_DAMPER_TICK;
     for (i = 0; i < GETP(car->vehicleIface)->numWheels; i++) {
         wheel = &GETP(GETP(car->vehicleIface)->wheels)[i];
         bone = wheel->bone - wheel->parent;
@@ -504,8 +507,16 @@ void CarA_ComputeSuspensionForces(void *thing) {
                 // downward pull at takeoff and jumps fell short. Above 60 FPS keep sampling
                 // at about 60 Hz and hold the rate between samples. The 0.96 matches the
                 // original's divisor, its frame time truncated to 16 ms.
+                // The time is all that passed since the last sample. It used to be the last
+                // frame's alone whenever this one was over 16 ms, so frame times that went
+                // up and down around that (a 120 FPS choice at 45) had a short frame before
+                // a long one, the damper read several times too fast, and the car hopped.
                 if (damperTick) {
-                    f32 elapsed = g_fDeltaTimeSec >= CARA_DAMPER_TICK ? (f32)g_iLastDeltaTimeMS / 1000.0f : car->damperTickTime * 0.96f;
+                    f32 lastFrame = (f32)g_iLastDeltaTimeMS / 1000.0f;
+                    f32 elapsed = moved < lastFrame + 0.001f && moved >= CARA_DAMPER_TICK ? lastFrame : moved * 0.96f;
+                    if (elapsed < 0.001f) {
+                        elapsed = CARA_DAMPER_TICK;
+                    }
                     car->wheelStates[i].damperRate = (compression - car->wheelStates[i].lastCompression) / elapsed;
                 }
                 damping = car->wheelStates[i].damperRate * (one * wheel->damping);
@@ -738,9 +749,7 @@ void CarA_ComputeSuspensionForces(void *thing) {
             car->wheelStates[i].compression = compression;
         }
     }
-    if (damperTick) {
-        car->damperTickTime = 0.0f;
-    }
+    car->damperTickTime = damperTick ? g_fDeltaTimeSec : moved + g_fDeltaTimeSec;
     player = GETP(car->base.player);
     if (player != NULL && !(player->buttonsHeld & 4)) {
         car->rpm = car->gripBlend * (g_fDeltaTimeSec * (driveSum * rollScale)) + car->rpm;

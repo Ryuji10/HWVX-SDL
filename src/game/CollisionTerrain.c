@@ -1,6 +1,7 @@
 #include "common.h"
 #include "World.h"
 #include "Port_World.h"
+#include "Port_Pieces.h"
 
 
 
@@ -31,7 +32,19 @@ s8 RayHitsTerrain(Vector4 *start, Vector4 *end, void *arg2, void *arg3)
     return RayHitsTerrain_Aux3(start, &dir, arg2, arg3);
 }
 
+/* port: a level's own solid scenery is part of the ground (Port_Pieces.h) */
+static s8 OBoxHitsGrid(CollisionOBox *obox, Vector4 *vel, f32 *t, void *info);
 s8 OBoxHitsTerrain(CollisionOBox *obox, Vector4 *vel, f32 *t, void *info) {
+    extern Vector4 g_zeroVector;
+    s8 hit = OBoxHitsGrid(obox, vel, t, info);
+
+    if (vel == &g_zeroVector) {
+        return hit || Port_PiecesTouch(obox, info);
+    }
+    return Port_PiecesBox(obox, vel, t, info) || hit;
+}
+
+static s8 OBoxHitsGrid(CollisionOBox *obox, Vector4 *vel, f32 *t, void *info) {
     Vector4 bounds[2];
     f32 best;
     s32 numX;
@@ -317,7 +330,12 @@ s8 OBoxHitsTerrain(CollisionOBox *obox, Vector4 *vel, f32 *t, void *info) {
 
 
 
+static s8 OBoxHitsGridEdges(CollisionOBox *obox, void *arg1);
 s8 OBoxHitsTerrainZeroTimeEdgesOnly(CollisionOBox *obox, void *arg1) {
+    return OBoxHitsGridEdges(obox, arg1) || Port_PiecesTouch(obox, arg1);
+}
+
+static s8 OBoxHitsGridEdges(CollisionOBox *obox, void *arg1) {
     WorldCollision *grid;
     Vector4 bounds[3] __attribute__((aligned(16)));
     f32 ox;
@@ -944,7 +962,15 @@ s8 VectorHitsTerrain(Vector4 *point) {
     }
 }
 
+/* port: a level's own solid scenery is part of the ground (Port_Pieces.h) */
+static s8 RayHitsGrid(Vector4 *start, Vector4 *dir, f32 *t, void *info);
 s8 RayHitsTerrain_Aux3(Vector4 *start, Vector4 *dir, f32 *t, void *info) {
+    s8 hit = RayHitsGrid(start, dir, t, info);
+
+    return Port_PiecesRay(start, dir, t, info) || hit;
+}
+
+static s8 RayHitsGrid(Vector4 *start, Vector4 *dir, f32 *t, void *info) {
     s32 numX;
     s32 numY;
     s32 numZ;

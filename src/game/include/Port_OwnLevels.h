@@ -88,7 +88,9 @@ void Port_OwnLevelRestart(void);        /* the round's things are being let go *
 
 void Port_OwnLevelHeartbeat(void);      /* once a frame: checkpoints, goals, pickups */
 void Port_OwnLevelFence(void);          /* after the cars moved: the arena's edge */
-void Port_OwnLevelRender(void);         /* checkpoints and the edge, with the world's own see-through things */
+void Port_OwnLevelRender(void);
+/* Within that drawing: an upright sheet of light from a to b, fading upwards; colour 0xRRGGBB00. */
+void Port_OwnSheet(const f32 *a, const f32 *b, f32 height, u32 colour, u32 alpha);         /* checkpoints and the edge, with the world's own see-through things */
 int Port_OwnLevelOwns(const struct ItemThing *item);
 
 /* A drive of a challenge from the maker, in the free-roam world: 1 if one starts. */
@@ -124,5 +126,9 @@ void Port_LevelMakerHeartbeat(void);
 /* What is on show in the world: the level being made, or NULL. */
 OwnLevel *Port_LevelMakerLevel(void);
 void Port_LevelMakerWorld(void);        /* a world was loaded */
+
+/* An item by its name, as an arena's file has it, or a gadget's by its file's: loaded with the level's items, and there. */
+void Port_OwnItemWanted(const char *name);
+struct ItemRecord *Port_OwnItemRecord(const char *name);
 
 #endif

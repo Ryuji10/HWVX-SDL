@@ -26,7 +26,9 @@
 #include "CarA.h"
 #include "Port_SpawnBox.h"
 #include "Port_Level.h"
+#include "Port_Pieces.h"
 #include <math.h>
+#include "Port_Daylight.h"
 
 enum {
     OV_REGIONS = 1 << 0,
@@ -414,6 +416,7 @@ void ViewerWorld_Draw(void) {
     if (!ViewerWorld_Active()) {
         return;
     }
+    Port_PiecesHeartbeat();
     for (i = 0; i < wd->numTileCars; i++) {
         TileCar *car = &GETP(wd->tileCars)[i];
         Matrix4 m __attribute__((aligned(16)));
@@ -1184,6 +1187,9 @@ void ViewerWorld_WriteStatus(JsonWriter *jw) {
 
         SDL_snprintf(full, sizeof(full), "%s/%s", w.vp->archiveName, w.vp->name);
         Jw_String(jw, "pack", full);   /* the world pack's outline */
+    }
+    if (Port_DaylightHasSky() >= 0) {
+        Jw_Bool(jw, "sky", Port_DaylightHasSky());   /* no: under the ground, with moods for times (Port_Daylight.c) */
     }
     Jw_Int(jw, "quads", wd->numQuads);
     Jw_BeginArray(jw, "loadedQuads", 1);

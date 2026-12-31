@@ -46,6 +46,13 @@ enum {
 const GXTexRepImage *GX_TexRepTake(int file, u8 *alpha, int aw, int ah, int look);
 /* Whether Take would ask for it now (so the alpha is only worked out then). */
 int GX_TexRepWants(int file);
+/* One picture that is no texture pack's (the sky of a level's time of day, game/Port_Daylight.c): the
+ * texture at `image` is drawn from the file at `path`, or from the PNG or JPEG file at `data` (which
+ * stays where it is). image NULL: none. Its number is GX_TEXREP_OWN. */
+#define GX_TEXREP_OWN 0x4000
+void GX_TexRepOwn(void *image, const char *path, const u8 *data, size_t size);
+/* Once it has been read: the average colour of its rows y0 .. y1 (0 top, 1 bottom). */
+int GX_TexRepOwnRow(f32 y0, f32 y1, u8 rgb[3]);
 /* It is on the GPU: the pixels go. They are read again if it comes back. */
 void GX_TexRepDone(int file);
 

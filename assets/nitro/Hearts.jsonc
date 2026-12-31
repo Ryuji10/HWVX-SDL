@@ -1,0 +1,15 @@
+// Hearts all the way.
+{
+    "flame": {
+        "colors": ["#ff1464", "#ff78aa", "#ffe6f0"],
+        "picture": "Heart.png",
+        "recolor": true,
+        "size": 2.2,
+        "upright": true
+    },
+    "trail": {
+        "colors": ["#ff1464", "#ff78aa", "#ffe6f0"],
+        "picture": "Heart Trail.png",
+        "recolor": true
+    }
+}

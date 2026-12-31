@@ -1,6 +1,7 @@
 /* Destructibles: placed world objects that can be shot up and destroyed;
  * also the base of movers and physical objects (PhysicalObject.c). */
 #include "common.h"
+#include "Port_Pieces.h"
 #include "CarA.h"
 #include "AttachThing.h"
 #include "Destructible.h"
@@ -473,6 +474,7 @@ void Destructible_DynamicCollideImpact(Destructible *destructible, CollisionInfo
     scaled.y = invY * local.y;
     scaled.z = invZ * local.z;
     XformVecOrientation(THING_MTX(thing), &scaled, &angVel);
+    Port_PiecesBroke(destructible, collision);      /* port: a level's own scenery */
     Thing_ProcessEndEvent(thing, (CarACollider *)GETP(GETP(destructible->record)->info), collision, &angVel);
     /* its quadrant entry in mode 26: kept, hidden */
     entry = GETP(thing->trigger);

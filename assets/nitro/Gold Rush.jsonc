@@ -1,0 +1,11 @@
+// Money to burn.
+{
+    "flame": {
+        "colors": ["#b46a00", "#ffc81e", "#fff6c0"],
+        "picture": "Coin.png",
+        "size": 2
+    },
+    "trail": {
+        "colors": ["#b46a00", "#ffc81e", "#fff6c0"]
+    }
+}

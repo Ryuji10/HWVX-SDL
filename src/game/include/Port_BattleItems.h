@@ -29,19 +29,25 @@ u32 Port_BattleItemsOffWord(u32 word);             /* for the online setup */
 void Port_BattleItemsSetOffWords(const u32 *words, u32 count);   /* the host's; not saved */
 void Port_BattleItemsReload(void);                 /* battle.cfg's again (session over) */
 
-/* How many weapons the Weapons screen lists (ids 0..n-1), and its pages. */
+/* How many weapons the Weapons screen lists (the game's, then the port's own gadgets: Port_Gadgets.h),
+ * the nth's id, and its pages. */
 u32 Port_BattleItemsCount(void);
+u32 Port_BattleItemsAt(u32 n);
 u32 Port_BattleItemsPages(void);
+/* The first a page lists: the last page is full too, with some of the one before. */
+u32 Port_BattleItemsFirst(u32 page);
 /* The page shown (PORT_CODEVAR_BATFIL_PAGE), and the id its row `row`
  * stands for (PORT_CODEVAR_BATFIL's arg): BATTLE_ITEMS_MAX_ID past the list. */
 s32 Port_BattleItemsPage(void);
 void Port_BattleItemsSetPage(s32 page);
 u32 Port_BattleItemsRowId(u32 row);
 
-/* A random item id in lo..hi for spawn point (quadrant, index), rolled as
+/* A random item pack in lo..hi for spawn point (quadrant, index), rolled as
  * Port_OnlineItemRandom rolls it (the same on every machine online) among
- * the ids that are on; -1: all of them are off, spawn nothing. Outside a
- * battle, or with nothing in range off, exactly the plain roll. */
+ * the ids that are on; -1: all of them are off, spawn nothing. Where the
+ * range is all the game's weapons, offline, the port's own gadgets are among
+ * them. Outside a battle, or with nothing in range off and no gadget,
+ * exactly the plain roll. */
 s32 Port_BattleItemsRoll(s32 lo, s32 hi, u32 quadrant, u32 index);
 
 #endif

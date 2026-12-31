@@ -1,0 +1,9 @@
+// Every color, one after another.
+{
+    "flame": {
+        "cycle": 2.4
+    },
+    "trail": {
+        "cycle": 1.2
+    }
+}

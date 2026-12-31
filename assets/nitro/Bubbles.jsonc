@@ -1,0 +1,12 @@
+// Soap, not fire.
+{
+    "flame": {
+        "colors": ["#1478c8", "#78dcff", "#ffffff"],
+        "picture": "Bubble.png",
+        "size": 2
+    },
+    "trail": {
+        "colors": ["#1478c8", "#78dcff", "#ffffff"],
+        "picture": "Bubble Trail.png"
+    }
+}

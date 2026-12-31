@@ -1,6 +1,7 @@
 /* The race / mission state: sets up the world's things, players and
  * cameras, runs the game processes, the pause menu and the attract demo. */
 #include "common.h"
+#include "Port_Pieces.h"
 #include "Port_Content.h"
 #include "Port_Online.h"
 #include "Port_Level.h"
@@ -9,6 +10,8 @@
 #include "World.h"
 #include "AI.h"
 #include "ThingManager.h"
+#include "Port_Cutscene.h"
+#include "Port_LevelPlay.h"
 
 
 
@@ -523,6 +526,10 @@ void SetPlayerControls(void) {
 }
 
 
+int Port_GamePaused(void) {      /* port: the pause menu is open */
+    return *(u32 *)(void *)&g_pauseState != 0;
+}
+
 s32 StateGamePlay_Heartbeat(void) {
     extern Vector4 g_lastCamPos;
     #define g_pauseState (*(u32 *)(void *)&g_pauseState)
@@ -550,7 +557,10 @@ s32 StateGamePlay_Heartbeat(void) {
     removed = 0;
     ShowStats_StartFrame();
     Gfx_SetCameraMatrix(&g_lastCamPos, NULL, NULL, NULL);
-    ProcessManager_Heartbeat(g_pauseState || Port_OnlineHolding());   /* port: online, waiting for go */
+    Port_CutsceneHeartbeat(g_pauseState != 0);       /* port: a level's own cutscene, its gates */
+    Port_WallsHeartbeat();
+    Port_PiecesHeartbeat();
+    ProcessManager_Heartbeat(g_pauseState || Port_OnlineHolding() || Port_CutsceneFreezes());   /* port: online, waiting for go */
     ViewManager_PrepForRender();
     Gfx_GetCameraPosition(&g_lastCamPos);
     if (GameSettings_GetCodeVariable(0x198, 0) == 0) {

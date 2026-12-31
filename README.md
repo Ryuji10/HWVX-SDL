@@ -134,9 +134,83 @@ the desktop's size, whatever Resolution says. The last row, Advanced, opens a se
 screen whose rows take effect at once: Anisotropic (`aniso=0|4|8|16`), Sharpness
 (`texsharp=off|on`; Sharp applies the mip bias of -1 the game itself asks for, which
 the port otherwise leaves out), Textures (`texturepack=NAME`: a texture pack, below),
-Reflection (`reflections=off|low|high`, below) and Show FPS (`fpshud=off|on`). All are
-off by default. `HWVX_ANISO=16`, `HWVX_TEXSHARP=1` and `HWVX_REFLECTIONS=high` override
-theirs for one run.
+Reflection (`reflections=off|low|high`, below), Car Lights (`lights=off|on`, below) and
+Show FPS (`fpshud=off|on`). All but Car Lights are off by default. `HWVX_ANISO=16`,
+`HWVX_TEXSHARP=1`, `HWVX_REFLECTIONS=high` and `HWVX_LIGHTS=0` override theirs for one run.
+
+Car Lights (`src/game/Port_Lights.c`): where it is dark, in a tunnel, in the Underworld, at
+night or in a storm, every car turns its lamps on by itself. The headlights are a picture
+thrown on the world: what stands in the beam is drawn once more, its texture times the beam,
+and added to what is there, so it falls on roads, walls, props and other cars. The tail lamps
+do the same in red behind the car, brighter as it brakes. Where the game's cars have their
+lamps painted is in `Port_LightsCars.inc`; another car's are found from its model. The world's
+own lamps (its light volumes) get a glow. Only the picture changes: nothing here is read by the
+game's rules, and online play is as before.
+
+Time of day, weather and lights of a level (`src/game/Port_Daylight.c`, `Port_Weather.c`): the
+worlds have their light painted on them, corner by corner. For another hour each quadrant is
+read once as the level loads, how much of the sky and the sun each corner sees is worked out
+with rays, on every core (half a second on two), and the corners are painted again: sun, sky,
+bounce, and the lamps that shine at that hour. The sky is one of the pictures of `assets/skies`
+(made by `tools/skies/make_skies.py`; nothing of the game's), or the level's own. Fog, the cars'
+light and their shine follow. A world without a sky has no hours: it has moods, lit from the
+ceiling, the floor or the walls. Weather falls in a box around each camera, stays off anything
+under a roof, lies on what is level (snow, sand), dims and tints the hour, and has a sound of
+its own; it doesn't change how cars hold the road. In level.jsonc, or a mod's `tracks` entry:
+
+- `"daylight"`: `"dawn"`, `"day"`, `"sunset"`, `"dusk"`, `"night"`; under the ground `"powered"`,
+  `"blackout"`, `"alert"`, `"toxic"`, `"meltdown"`, `"neon"`; or `{"time", "brightness" (0.3 to 2),
+  "haze" (0 to 4), "turn" (degrees), "sky": "a picture in the level's folder"}`
+- `"weather"`: `"rain"`, `"snow"`, `"blizzard"`, `"sandstorm"`, `"smog"`, or `{"kind", "strength"
+  (0.2 to 2), "from" (degrees)}`
+- `"lights"`: `{"name": {"pos", "color": "#rrggbb", "reach", "strength", "glow"}}` (a mod's track: a
+  list of the same)
+
+`HWVX_DAYLIGHT=night` and `HWVX_WEATHER=rain` put one on every level that names none.
+
+Scenery of a level's own (`src/game/Port_Pieces.c`): models placed in a world, up to 200. In level.jsonc:
+
+```jsonc
+"pieces": {
+  "ramp1": {"model": "models/Ramp.glb", "pos": [582, 294, 3039], "rotY": 2.3, "tiltX": 0, "tiltZ": 0, "scale": 1, "is": "solid"},
+  "box1": {"model": "models/Mystery Gadget.glb", "pos": [600, 294, 3020], "is": "pickup", "gives": "gadget", "gadget": "any weapon", "after": 10}
+}
+```
+
+- `"model"`: a `.glb` in the level's folder, in metres (a car is 2 m wide; a metre is 4.25 of the
+  game's units), standing on the ground, its front at -Y in Blender.
+- `"is"`: `"solid"` (its own shape, down to the triangle: cars drive on it, loops too), `"breaks"`
+  (falls apart), `"loose"` (is knocked about, and stands again where it comes to rest), `"look"` (cars
+  pass through), `"pickup"` (turns in the air and is had by the car that touches it; there again
+  `"after"` seconds, unless `"back"` is false) or `"pad"` (stays: each time a car drives over it).
+- `"gives"`, of a pickup or a pad: `"nitro"`, `"repair"`, `"boost"`, `"jump"`, `"gears"` or `"gadget"`
+  (`"gadget"`: a gadget's name, or its file's for one of the port's own); `"much"`: 100, or how many
+  gears.
+
+`assets/scenery` has 33 (`tools/blender/scenery.py`); the editor offers them under Add, Scenery.
+
+Walls, routes, rivals, medals and cutscenes of a level (`src/game/Port_Walls.c`, `Port_Rivals.c`,
+`Port_Medals.c`, `Port_Cutscene.c`; `tools/xdlrs/src/level_play.rs` reads and checks them). The
+free-roam worlds have no roads for the game's drivers; the missions on the same streets do, so
+those are read from the player's own copy of the game as such a level loads, and none are
+shipped. In level.jsonc:
+
+- `"walls"`: `{"name": {"posts": [[x, y, z], ...], "ring": joined up, "keep": "in" (no car gets
+  out), "height" (0: nothing gets over), "color", "show": "near", "always" or "never", "opens" and
+  "closes": {"variable", "at"}}}`: light no car gets through, a gate with a counter
+- `"routes"`: `{"name": {"points", "loop", "oneWay", "speed", "race": the race goes along it}}`, and
+  `"roads": "routes"` for the level's own only
+- `"starts"`: a start with `"rival": {"does": "race", "race and fight", "fight", "hunt",
+  "guard", "roam" or "stand", "speed" (mph), "tough"}`; `"rivals"`: the same for the base world's cars
+- `"medals"`: `{"gold", "silver", "bronze"}`, seconds: named in the briefing, told at the win
+- `"cutscenes"`: `{"name": {"plays": "start" or {"variable", "at"}, "then": {"variable", "set"},
+  "freeze", "waits", "again", "bars", "back": "cut", "glide" or "fade", "shots": [...]}}`. A shot has
+  `"seconds"`, `"in"` (as back), `"text"`, and one of: `"views": [{"eye", "look", "fov"}, ...]`, one to
+  stand at or more to move through, with `"watches": a car` to keep its eye on; `"rides": a car`, its
+  view a place as the car sees it (right, up, ahead); `"orbit": {"around": a car or a place, "radius",
+  "height", "from", "turn", "fov"}`. One in mid-level stops time and the cars go on as fast as they
+  were; one at the start plays before the briefing, once, not on every retry. The A button twice
+  leaves it. Online nobody waits for one: it is passed over.
 
 Live reflections (`src/game/Port_Reflect.c`): a car's shine is one fixed picture per
 track, looked up by which way each part faces on the screen. With Reflection on, the car
@@ -188,6 +262,97 @@ the game), a script for Blender 3.6 or newer: it lines a car up as the vehicle s
 pictures have it, with a camera and lights to change, and renders the picture to where
 the game looks for it, a texture pack or the skin's own icon. `cars.json` lists each file
 and that place, and the README there has the steps.
+
+Car models of your own (`src/game/Port_CarModel.c`): a car of a mod's with `"model": "NAME.glb"`
+is drawn with that model in place of the one it is made from, and drives like it. Dropping a
+`.glb` on HWVX Editor makes such a mod. The model faces -Y in Blender (File > Export > glTF 2.0,
+with Include > Custom Properties), can be of any size (8 to 40 units long is kept, else it is made
+19 long) and starts from an exported car or from nothing; the game's cars have 2,400 to 4,800
+triangles. What an object is, its name says:
+
+- `Wheel front left`, `Wheel front right`, `Wheel rear left`, `Wheel rear right`: each turns about
+  its own middle; without any the car keeps the other's wheels.
+- `Front left` with `Front left damaged` (and right, and rear): a corner, whole and broken. A corner
+  without a damaged one stays part of the body.
+- `Headlight`, `Taillight`, `Exhaust`, `Gadget`: empties where the lamps shine, the nitro's flames
+  come out and a gadget sits.
+- Anything else is the body.
+
+So do the materials' names: `Paint` has the shine over its picture, `Glass` or `Window` is darker
+and more of a mirror, `Chrome` is all shine, anything else its picture alone (or its base colour).
+A custom property `shine` (`59595928`: colour and how much) sets paint's and glass's. The wheels'
+places, the shadow, what the car is hit on and the lamps follow the model; the distance between its
+wheels does not change how it drives. `"skins": "FOLDER"` beside it has the car's skins, each a
+folder with a PNG for each picture of the model's in their order (`0.png`) and an `icon.png` for the
+vehicle select. A file that can't be read leaves the other car's model, and the log says why.
+
+What a car wears (`src/game/Port_Wear.c`; the select: `src/game/Port_WearSelect.c`): A on a car in the
+vehicle select goes on to its rims, topper, flames and trail. Up and down go from one to another, the
+row of cars becomes a row of them, the car on the turntable wears the one in the middle, X (Info)
+shows them all as a grid, B goes back to the cars. Entry 0 is the car as it comes. What is picked is
+kept for each car in `rims.cfg`, `toppers.cfg`, `flames.cfg` and `trails.cfg` (players 2 to 4: until
+the game closes), and changes nothing but the look. Each kind is a folder of files, named as they are
+to be called: `rims`, `toppers` and `nitro` in the save folder (`HWVX_RIMS_DIR`, `HWVX_TOPPERS_DIR`,
+`HWVX_NITRO_DIR=DIR` another), and `extras/` of the same names where the program is.
+
+- Rims (`src/game/Port_Rims.c`): a `.glb` of one whole wheel, tire and all, modeled as a left wheel of
+  a car that faces -Y in Blender (its axle along X, its outside at +X). It is drawn in place of the
+  wheels of the player's car at their size, a mirror image on the right, on every car: the game's, the
+  beta cars and mods' own. The game's wheels have 220 to 390 triangles. None come with the source.
+- Toppers (`src/game/Port_Toppers.c`): a `.glb` that stands on the ground in Blender, where a car is 2 m
+  wide and faces -Y. The place on the roof is found from each car's shape; an own car's can have an
+  empty named `Topper`. It leans with the car on a spring, objects named `Spin...` turn, and it steps
+  aside while a gadget is on the roof. `assets/toppers` has 22 (`tools/blender/toppers.py`).
+- Nitro (`src/game/Port_Nitro.c`): a `.jsonc` with a `"flame"` and a `"trail"`, each with `"colors"`
+  (outside, ring, middle), or `"cycle"` (seconds once through all colours), and a `"picture"` of its
+  own. The game's flames are painted red, yellow and white; those become the look's three colours, so
+  nothing of the game's is in the file. `assets/nitro` has 18 (`tools/blender/nitro.py`).
+
+A rim or a topper has a PNG of the same name beside it for the menus (384 x 256, see-through behind).
+Materials are named as a car model's. `HWVX_RIMLOG=1` logs each car's wheels.
+
+Gadgets of your own (`src/game/Port_Gadgets.c`, whose first lines tell everything a file can say): a
+`.jsonc` and a `.glb` in `gadgets/` of the save folder, or `extras/gadgets/`, are one more in the
+gadget select, the battle's weapon list and "any weapon" pickups. The file has how many shots, what
+they do (straight, homing, thrown, bouncing, dropped behind, going off near a car, a blast) and how
+they look and sound. The model is stiff parts; clips named `equip`, `fire` and `stow` move them, and
+without any the gadget grows out of the roof and kicks, objects named `Spin...` turn while it fires,
+`Slide...` jump back, and an empty named `Muzzle` is where shots leave from. `assets/gadgets` has six
+(`tools/gadgets`, `tools/blender/gadgets.py`), built into the program. Online play has none of them.
+
+Versions (`src/port/versions.h`, `tools/browser/src/versions.rs`): the game and the editor count what
+the game understands of what the editor writes, the edition. The editor hears it from the game it
+runs, and from `played-with.json`, which the game last played leaves in the save folder; it says when
+that is older or newer than itself. The game finds the editor's in `edited-with.json` there and says
+so in the launcher. A level or a mod can have `"needs"`, the edition without which some of it is
+missing. Raise `PORT_EDITION`, and `EDITION` in the editor, when the game learns something new.
+
+Gold gears and the shop (`src/game/Port_Gears.c`, `src/game/Port_Shop.c`,
+`src/game/Port_ShopScreen.c`): a car the player disables in an Adventure mission leaves gold gears on
+the road. Driving through one adds it to the save's; they lie 45 seconds, and those left when the
+mission is won are the player's too. The One Player menu's Shop, there when something is for sale,
+sells what `shop.jsonc` lists, which stays locked until it is bought:
+
+```jsonc
+{
+  "format_version": 1,
+  "gears_per_car": 3,
+  "wares": {
+    "rim/PR5 VX": 25,
+    "topper/Top Hat": 10,
+    "nitro/Hearts": 12,
+    "skin/MS-T Suzuka/Techno": 40
+  }
+}
+```
+
+Rims, toppers and nitro looks show in the shop (the shoulder buttons go from one to another) and, with
+a padlock and their price, where they are picked; a skin's price is its hint on the vehicle select. What isn't listed is free. The
+player's own `shop.jsonc` in the save folder is used first, else `extras/shop.jsonc` where the program
+is (`HWVX_SHOP=FILE` names another); `assets/shop` has one for 46 rims, 18 toppers and 14 looks, and the shop's picture of a
+gear (`extras/shop/gear.png`). The gears and what they bought are kept for each save in
+`garage.jsonc`. The game's cheat for all cars opens everything. Testing: `HWVX_GEARS=all` has cars
+drop them in every one-player mode, `HWVX_GEARS=rain` also drops some ahead of the car.
 
 Engine sounds (`src/port/enginesnd.c`, `src/game/Port_CarEngine.c`): the game gives a car two
 short loops, its engine and its idle, and plays the idle at up to three and a half times its
@@ -1069,12 +1234,13 @@ Debugging aids:
   taken after them; `HWVX_LAUNCHER_DISC=pc=IMAGE` (or `ps2=`) imports a disc
   image as if picked; `HWVX_LAUNCHER_IMPORT="FILE;FILE"` opens the saves
   preview. With `HWVX_PREF_DIR` none of it touches your own files.
-- HWVX Editor (`tools/browser`, 0.3.4): drop files anywhere on its window and they go into the
+- HWVX Editor (`tools/browser`, 0.3.9): drop files anywhere on its window and they go into the
   game. A picture becomes a skin (an edited copy of a car's paint is told by what it looks like,
   whatever its name and size), a skin's menu picture (3 wide by 2 high, or `icon.png`), or a
   texture of a pack (by its place in the export: `HW_Cars/car_9/1.png`, or a whole folder laid
   out so); recordings named `idle 900.wav`, `on 3000.wav`, `off 3000.wav` a car's engine; a song
-  one of the game's; `.jsonc` levels, `collectibles.jsonc` and `.xmod` mods are put in place;
+  one of the game's; a model (`.glb`) a car, or a rim when it is a wheel alone; `.jsonc` levels,
+  `collectibles.jsonc`, `shop.jsonc` and `.xmod` mods are put in place;
   level and mod projects, disc images and movies open. What is clear goes in at once, the rest is
   asked about; each drop has an Undo, and what was replaced is kept two weeks (`replaced/` in the
   editor's folder). Files go into the player's own save folder ("My game") or an `extras/` folder
@@ -1088,12 +1254,42 @@ Debugging aids:
     editor's Put in my game installs the level as a mod. F1 lists the shortcuts.
   - The level editor's + Add > Rule... adds ready-made gameplay in one step (a finish line,
     checkpoints, a time limit, clock and penalty pickups, things to collect or carry home, laps,
-    a zone to hold, a bomb run and more: 20 rules, each tried in the game), and + Add > Pickup,
+    a race against rivals, a locked gate, a zone to hold and more: 23 rules, each tried in the game), and + Add > Pickup,
     here lists the game's 48 pickups by name. `tools/browser/RULES.md` has the rules, what the
     original levels use, and what the game does with each part. Collect them all and Laps count
     on the HUD, in the place Joyride counts its gears. `HWVX_SCRIPT_LOG=1` logs each trigger of a
     level as it fires and the places each screen has for a level's numbers; `HWVX_DUMP_EVERY=N`
     saves every Nth frame of `HWVX_DUMP`.
+  - + Add > Scenery... (0.3.5) shows every kind of object the level's world has, by picture
+    (drawn by the game: the viewer's `screenshot` with `objects`), and puts copies of them
+    anywhere: placed, turned, tilted. They break, block or are only looked at as the ones they
+    copy, and triggers can name them (`destructible_killed`, `destructible_change_mode`). In
+    level.jsonc: `props`, `{"pos", "rotY" (radians), "tiltX", "tiltZ" (degrees), "quad",
+    "template": a base world's instance, "respawn"}`. An object the world has already can be
+    taken out of a level or copied (the base world's Scenery list, or a click in the view).
+    What is part of the world's ground mesh is neither.
+  - Time of day and weather (0.3.6; the level's second page, or + Add): pictures to click, seen in
+    the 3D view at once: dawn, day, sunset, dusk or night, six moods for the Underworld, and
+    rain, snow, a blizzard, a sandstorm or smog, with sliders for brightness, haze, the sun's
+    place, how much falls and where the wind comes from. A sky of your own is a PNG or JPEG all
+    the way round. + Add > Light, here puts a light in the level: a colour, a reach, a strength,
+    with or without a glow; it lights the world and the cars, at any hour. The page's pictures
+    are drawn by `tools/skies/make_cards.py`.
+  - Walls, routes and rivals (0.3.7): + Add > Wall or route, here puts a wall of light across the
+    road, or an arena's edge all round; a route is clicked along the road, point by point, or is
+    the way of the last test drive. + Add > Rival, here is a car that races, fights, hunts you,
+    guards a place or drives about, on the game's own roads and the level's routes. The level's settings
+    have its medal times, or take them from the last test drive. "Look at it", or F, brings the
+    camera to what is selected.
+  - Cutscenes (0.3.7; + Add > Cutscene, `src/cutscene_ui.rs`): the 3D view becomes the game's screen,
+    and what it shows is the shot: fly there, press Take what I see now, and Then move to what I
+    see now for the camera to go from one to the other. A shot can go round a car or a place, or
+    ride on a car. Play it plays the whole scene in the 3D view as the game will. It begins with
+    the level, as a counter gets to a number, or in a zone the ready-made rule makes for it.
+  - A car model of your own (0.3.8): a `.glb` dropped on the window is a new car that drives like
+    the one picked for it: a mod in My game with the model, and with a menu picture drawn from it
+    (`src/carpic.rs`). What to name its objects and materials is under Car models of your own, in
+    the mods' part of this file.
   - If the game behind the 3D view stops, it is started again with what was open. An unsaved
     level is copied every 15 s and offered back after a crash. A graphics driver that refuses the
     window's drawing, or gives up on it, no longer closes the editor: it starts again with OpenGL

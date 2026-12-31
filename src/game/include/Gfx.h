@@ -132,11 +132,14 @@ typedef struct GeometryGroup {
  * other way; Port_Geometry.c). */
 enum { PORT_LAYOUT_GX = 0, PORT_LAYOUT_INDEXED = 0x5043, PORT_LAYOUT_INDEXED_NOCULL = 0x5053 };
 
+#define PORT_LIT 0x4C30
+
 typedef struct Geometry {
     u16 portLayout;             /* 0x00 pack data (0), never referenced by the game; port: PORT_LAYOUT_* */
     u16 numGroups;              /* 0x02 */
     u16 skipDraw;               /* 0x04 nonzero: Render_Geometry does nothing */
-    u16 unused6;                /* 0x06 */
+    u16 unused6;                /* 0x06 pack data, never referenced; port, of a LOD level: PORT_LIT + n: its vertex
+                                 *      colours are for the time of day, drawn 2^n times as bright (Port_Daylight.c) */
     PTR32(GeometryGroup) groups; /* 0x08 */
     union {
         PTR32(f32) lodDistances; /* 0x0C */

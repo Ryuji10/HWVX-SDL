@@ -318,6 +318,7 @@ WORLD_ASSERT(QuadInstance, mode, 0x30);
 WORLD_ASSERT(QuadInstance, defMode, 0x36);
 WORLD_ASSERT(QuadInstance, radius, 0x3C);
 _Static_assert(sizeof(QuadInstance) == 0x40, "QuadInstance size");
+void FileStreaming_SpawnInstance(QuadInstance *st);
 
 /* An effect point of a quadrant: an emitter (type 2) and/or a corona. */
 typedef struct QuadFxPoint {
@@ -628,6 +629,10 @@ f32 Port_DrawDistProjectionFar(f32 farPlane);
 void Port_DrawDistViewer(s32 clip, s32 allQuads, s32 fog);
 void Port_DrawDistViewerGet(s32 *clip, s32 *allQuads, s32 *fog);
 s32 Port_DrawDistNoCull(void);
+/* A quadrant's geometry read into the port's own heap, for reading only (Port_Daylight.c). */
+WorldQuad *Port_DrawDistCopy(WorldQuad *quad, int textures);
+void Port_DrawDistCopyFree(WorldQuad *copy);
+void Port_DrawDistEach(void (*put)(WorldQuad *quad, u32 index, const u32 *arg), const u32 *arg);
 /* port, testing: HWVX_AUTOPILOT=1, player 1's car drives itself (Port_Autopilot.c) */
 struct Player;
 s32 Port_AutopilotDrive(struct Player *player);

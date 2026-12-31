@@ -45,6 +45,10 @@
         ]
       }
     },
+    "needs": {
+      "description": "The edition of the game it needs (src/port/versions.h): an older one says so.",
+      "type": "integer"
+    },
     "after": {
       "description": "Mods this one loads after.",
       "type": "array",
@@ -151,7 +155,33 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9_./-]+\\.(xgc|xpc|xps)$",
             "description": "The level's own world pack, built on the player's machine from their data (tools/xdl_level_pack.py; never shipped): a file in the mod's folder that the track loads in place of its base world pack."
-          }
+          },
+          "daylight": {
+            "description": "The time of day: the world's light, fog, sky and the cars' light for that hour (src/game/Port_Daylight.c). Dawn to night are for a world with a sky; powered to neon are the moods of one under the ground, which has none (the other kind changes nothing there). Its name, or an object with more; \"own\": as the world is made.",
+            "anyOf": [
+              {"type": "string", "enum": ["own", "dawn", "day", "sunset", "dusk", "night", "powered", "blackout", "alert", "toxic", "meltdown", "neon"]},
+              {
+                "type": "object",
+                "required": ["time"],
+                "additionalProperties": false,
+                "properties": {
+                  "time": {"type": "string", "enum": ["own", "dawn", "day", "sunset", "dusk", "night", "powered", "blackout", "alert", "toxic", "meltdown", "neon"]},
+                  "brightness": {"type": "number", "minimum": 0.3, "maximum": 2, "description": "of the light outside; 1: as the time has it"},
+                  "haze": {"type": "number", "minimum": 0, "maximum": 4, "description": "how near the fog comes; 1: as the time has it"},
+                  "turn": {"type": "number", "description": "the sun and the sky turned about, degrees"},
+                  "sky": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_ ./-]*\\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg])$", "description": "a sky of the level's own: a PNG or JPEG panorama in its folder, all the way round and twice as wide as high (wider than three times: only from the horizon up)"}
+                }
+              }
+            ]
+          },
+          "weather": {"description": "What falls or blows (src/game/Port_Weather.c); only for a world with a sky, and not under its roofs. A kind by name, or an object with more; \"none\": none. It is only seen and heard: the cars hold the road as ever.", "anyOf": [{"type": "string", "enum": ["none", "rain", "snow", "blizzard", "sandstorm", "smog"]}, {"type": "object", "required": ["kind"], "additionalProperties": false, "properties": {"kind": {"type": "string", "enum": ["none", "rain", "snow", "blizzard", "sandstorm", "smog"]}, "strength": {"type": "number", "minimum": 0.2, "maximum": 2, "description": "1: as the kind has it"}, "from": {"type": "number", "description": "where the wind comes from, degrees (as a start's turn); 250 without"}}}]},
+          "lights": {"type": "array", "items": {"type": "object", "required": ["pos"], "additionalProperties": false, "properties": {"pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "#rrggbb; a warm white without"}, "reach": {"type": "number", "minimum": 20, "maximum": 1000, "description": "how far it shines; 160 without"}, "strength": {"type": "number", "minimum": 0, "maximum": 4, "description": "1 without"}, "glow": {"type": "boolean", "description": "a glow is seen where it is; true without"}}}, "maxItems": 512, "description": "the lights a level with a world pack of its own puts into it (level.jsonc's `lights`; xdlrs writes them)"},
+          "walls": {"type": "array", "maxItems": 64, "items": {"type": "object", "required": ["posts"]}, "description": "its walls (level.jsonc's `walls`; xdlrs writes them, as the four below)"},
+          "roads": {"type": "object"},
+          "routes": {"type": "array", "items": {"type": "object", "required": ["points"]}},
+          "rivals": {"type": "array", "items": {"type": "object", "required": ["car", "does"]}},
+          "medals": {"type": "object"},
+          "cutscenes": {"type": "array", "items": {"type": "object", "required": ["shots"]}}
         }
       }
     },
@@ -203,6 +233,16 @@
         },
         "unlocked": {
           "type": "boolean"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_ ./-]*\\.glb$",
+          "description": "A car: a model of its own, drawn instead of that of the car it is made from: a .glb file of the mod's (Blender: File, Export, glTF 2.0). Objects are told apart by their names: \"Wheel front left\" and so on, \"Front left\" with \"Front left damaged\" for a corner that breaks, \"Headlight\" and \"Taillight\" for where the lamps are, anything else is the body; so are materials: Paint, Glass, Chrome, anything else is plain. The wheels' places and size and what the car is hit on follow the model; how it drives is the other car's (src/game/Port_CarModel.c)."
+        },
+        "skins": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_ ./-]*$",
+          "description": "A car with a model of its own: a folder of the mod's with its skins, each a folder of PNG files named after the model's pictures in their order (0.png, 1.png) with an icon.png for the vehicle select, or a color skin (.json), as in the player's skins folder (src/game/Port_Skins.c)."
         },
         "patch": {
           "description": "Merge patches on objects of the entry's own pack: CarAInfo/0/engine.",

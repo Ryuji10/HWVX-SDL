@@ -5,6 +5,8 @@
 #ifndef PORT_SKINS_H
 #define PORT_SKINS_H
 
+#include <stddef.h>
+
 struct CarA;
 
 /* The skins folder, with its trailing slash (HWVX_SKINS_DIR, else skins/ in the
@@ -52,7 +54,14 @@ void Port_SkinNext(int player, int car);
  * tex. */
 u16 Port_SkinPicture(int player, int car, u16 tex);
 
-/* What is drawn between these is car's, in the skin its player picked. */
+/* What a player's choice for a car is kept by, for others that keep one (Port_Rims.c): whose car it is that is drawn (a
+ * player here from 0, -1: nobody's), the number of the car a CarAInfo is, and that car's name in a settings file
+ * ("car_3", "beta_1", "own 40 Somethin"; 0: it has none). */
+int Port_SkinsWhoseCar(const struct CarA *car);
+int Port_SkinsCarNumber(const void *info);
+int Port_SkinsCarKey(int car, char *out, size_t size);
+
+/* What is drawn between these is car's, in the skin and on the rims (Port_RimPart) its player picked. */
 void Port_SkinCarBegin(struct CarA *car);
 void Port_SkinCarEnd(void);
 

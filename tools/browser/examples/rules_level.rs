@@ -56,7 +56,7 @@ fn main() {
         }
         let at = |i: usize| s["at"][i].as_f64().unwrap_or(0.0);
         let quad = s["quad"].as_i64().unwrap_or(-1);
-        let cx = Ctx { mode: mode.clone(), car: spec["car"].as_str().unwrap().into(), base_clock: spec["baseClock"].as_str().map(str::to_string), base_counter: spec["baseCounter"].as_str().map(str::to_string), start: spec["start"].as_array().map(|a| [a[0].as_f64().unwrap(), a[1].as_f64().unwrap(), a[2].as_f64().unwrap()]), here: [at(0), at(1), at(2)], quad, pickups_ok: quad >= 0 };
+        let cx = Ctx { mode: mode.clone(), car: spec["car"].as_str().unwrap().into(), base_clock: spec["baseClock"].as_str().map(str::to_string), base_counter: spec["baseCounter"].as_str().map(str::to_string), start: spec["start"].as_array().map(|a| [a[0].as_f64().unwrap(), a[1].as_f64().unwrap(), a[2].as_f64().unwrap()]), here: [at(0), at(1), at(2)], quad, pickups_ok: quad >= 0, yaw: s["yaw"].as_f64().unwrap_or(0.0) };
         let mut copy = p.clone();
         match rules::apply(id, &mut copy, &cx, &v) {
             Ok(m) => {

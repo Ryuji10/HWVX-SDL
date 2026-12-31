@@ -3,6 +3,7 @@
 #include "World.h"
 #include "ThingManager.h"
 #include "Port_OrbitCam.h"
+#include "Port_Cutscene.h"
 
 
 typedef struct CameraOrbitParams {
@@ -182,6 +183,7 @@ void Camera_PrepareForRender(Camera *camera) {
      * reset camera faces +z, where the turntable car is) */
     if (!g_cameraManagerPause) {
         Camera_UpdatePosition(camera);
+        Port_CutsceneCamera(camera);        /* port: a level's own cutscene (Port_Cutscene.c) */
     }
     Gfx_SetCameraMatrix(&camera->pos, &camera->dir, &camera->up, &camera->right);
     mtx.v[0].x = camera->right.x;

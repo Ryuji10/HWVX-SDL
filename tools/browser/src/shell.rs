@@ -81,6 +81,13 @@ const LINE: Color32 = Color32::from_rgb(0x33, 0x38, 0x44);
 
 pub(crate) fn look(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
+    // The arrows and dots on some buttons are only in egui's code font: without it last in line they depend on the
+    // computer's own fonts, and came out as empty boxes where those lack them.
+    let mut fonts = egui::FontDefinitions::default();
+    if fonts.font_data.contains_key("Hack") {
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().push("Hack".into());
+        ctx.set_fonts(fonts);
+    }
     ctx.all_styles_mut(|s| {
         use egui::{FontFamily, FontId, TextStyle};
         s.text_styles = [
@@ -150,6 +157,9 @@ struct Resume {
 }
 
 pub(crate) struct Shell {
+    /// what the game last played says of its version, and when that was read
+    pub version_read: Option<Instant>,
+    pub version_played: Option<hwvx_browser::versions::Mismatch>,
     pub page: Page,
     /// the tree of the pack's objects and their fields, on every page with a 3D view
     pub technical: bool,
@@ -201,6 +211,8 @@ impl Shell {
         Shell {
             page: Page::Home,
             technical: v["technical"] == true,
+            version_read: None,
+            version_played: None,
             keys: false,
             toasts: vec![],
             recent,
@@ -636,6 +648,13 @@ impl Browser {
                 self.connect();
             }
             ui.separator();
+            if let Some(m) = self.mismatch() {
+                let r = ui.add(egui::Label::new(RichText::new(format!("⚠ {}", m.title)).small().strong().color(WARN)).sense(egui::Sense::click())).on_hover_text(&m.more);
+                if r.clicked() {
+                    self.go(Page::Home);
+                }
+                ui.separator();
+            }
             if !self.status.is_empty() {
                 let c = if self.status_error { BAD } else { ui.visuals().weak_text_color() };
                 ui.add(egui::Label::new(RichText::new(&self.status).small().color(c)).truncate());
@@ -733,11 +752,35 @@ impl Browser {
         self.shell.save();
     }
 
+    /// The player's game has something this editor made: it finds which edition that was.
+    pub(crate) fn version_note(&self) {
+        if let Some(d) = self.shell.own_dir.as_deref().filter(|_| !self.shell.ship) {
+            hwvx_browser::versions::note(d);
+        }
+    }
+
+    /// The game and the editor aren't of one set: which, and what to do about it. (The note is read every few seconds.)
+    pub(crate) fn mismatch(&mut self) -> Option<hwvx_browser::versions::Mismatch> {
+        if self.shell.version_read.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+            self.shell.version_read = Some(Instant::now());
+            self.shell.version_played = self.shell.own_dir.as_deref().and_then(hwvx_browser::versions::played);
+        }
+        hwvx_browser::versions::beside(&self.hello).or_else(|| self.shell.version_played.clone())
+    }
+
     pub(crate) fn home_page(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let wide = ui.available_width().min(1060.0);
             ui.set_width(wide);
             ui.add_space(10.0);
+            if let Some(m) = self.mismatch() {
+                card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(format!("⚠  {}", m.title)).strong().size(16.0).color(WARN));
+                    ui.add(egui::Label::new(&m.more).wrap());
+                });
+                ui.add_space(10.0);
+            }
             ui.label(RichText::new("What do you want to work on?").size(26.0).strong());
             ui.add_space(6.0);
             if let Some((_, project, when)) = self.shell.left.clone() {
@@ -841,7 +884,7 @@ impl Browser {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("⬇  Drop files anywhere in this window").size(18.0).strong());
             ui.add_space(2.0);
-            ui.label("Pictures become car skins, recordings become engine sounds, songs replace the game's music, and level and mod files are put in place. The editor works out which car and where; every drop has an Undo.");
+            ui.label("Pictures become car skins, models (.glb) become cars, rims, toppers, gadgets or scenery, recordings become engine sounds, songs replace the game's music, and level and mod files are put in place. The editor works out which car and where; every drop has an Undo.");
             ui.add_space(6.0);
             self.target_line(ui);
         });

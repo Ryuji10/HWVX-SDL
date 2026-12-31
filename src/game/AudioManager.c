@@ -484,6 +484,18 @@ void SoundManager_Pause(s32 paused) {
     }
 }
 
+/* port: the world's sounds held where they are, or going on; the music plays (Port_Cutscene.c) */
+void Port_SoundHold(int on) {
+    extern s8 g_paused;
+    u32 i;
+
+    if (!g_paused) {
+        for (i = 0; i < NUM_SOURCES; i++) {
+            g_sources[i].paused = (u8)on;
+        }
+    }
+}
+
 void SongManager_LoadSong(u8 *data, u8 *bank) {
     extern s8 g_songLoaded;
     CreateMusic(data, bank);

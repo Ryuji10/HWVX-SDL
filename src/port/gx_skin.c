@@ -15,6 +15,7 @@ typedef struct SkinTexs {
 } SkinTexs;
 
 static SkinTexs s_skins[GX_MAX_SKINS + 1];
+static const GXTexMod *s_all[GX_NITRO_SKINS + 1];      /* of the skins past those */
 u32 g_gxSkin;
 
 static u32 s_slots[128];
@@ -85,12 +86,24 @@ void GX_SkinClear(void *owner) {
     }
 }
 
+void GX_SkinAll(u32 skin, const GXTexMod *mod) {
+    if (skin > GX_MAX_SKINS && skin <= GX_MAX_SKINS + GX_NITRO_SKINS) {
+        s_all[skin - GX_MAX_SKINS] = mod;
+    }
+}
+
+void GX_TexObjSetSkin(GXTexObj *obj, u32 skin) {
+    obj->dummy[3] = (obj->dummy[3] & 0xFFFF) | skin << 16;
+}
+
 int GX_SkinFind(u32 skin, u32 image, int *file, const GXTexMod **mod) {
     const SkinTexs *s;
     int i;
 
     if (skin > GX_MAX_SKINS) {
-        return 0;
+        *file = -1;
+        *mod = skin <= GX_MAX_SKINS + GX_NITRO_SKINS ? s_all[skin - GX_MAX_SKINS] : NULL;
+        return *mod != NULL;
     }
     s = &s_skins[skin];
     for (i = 0; i < s->count; i++) {

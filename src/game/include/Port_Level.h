@@ -33,6 +33,8 @@ const char *Port_LevelCurrent(const char **path);
 /* The world pack a level borrows its mode's screens from ("modeWorld"), NULL without one. */
 struct World;
 struct World *Port_LevelModeWorld(void);
+/* Another world of the game's, loaded only while look() reads its records. 1, or 0 and why. */
+int Port_LevelBorrow(const char *world, void (*look)(struct World *w, void *arg), void *arg, char *err, size_t errSize);
 
 /* HWVX_TESTDRIVE=1 (the editor's test drive): StateManager_GotoState's
  * change; once a race was on, leaving it for the menus quits the game. */

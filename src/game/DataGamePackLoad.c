@@ -1,4 +1,6 @@
+#include "Port_Daylight.h"
 #include "common.h"
+#include "Port_Gadgets.h"
 #include "Port_Mods.h"
 #include "Voice.h"
 #include "Port_Swap.h"
@@ -922,6 +924,7 @@ void DataPack_RefreshQuadPackPtrs(DataPack *pack, QuadPack *quad)
             VertexColorSeqManager_AddVertices(GETP(quad->vertices));
         }
     }
+    Port_DaylightQuad((struct WorldQuad *)quad);   /* port: the level's time of day (Port_Daylight.c) */
 }
 
 
@@ -1019,6 +1022,7 @@ void DataPack_ReleaseDataPack(DataPack *pack) {
 
     Port_ModsPackReleased(pack);   /* port: its textures' colour recipes go */
     Port_TexPackReleased(pack);    /* port: and a texture pack's pictures */
+    Port_GadgetPackReleased(pack); /* port: and a gadget's of the port's own */
 
     if (GETP(pack->soundIDs) != NULL) {
         for (i = 0; i < pack->numSounds; i++) {

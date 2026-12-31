@@ -1,0 +1,6 @@
+// A gas flame, as hot as it gets.
+{
+    "flame": {
+        "colors": ["#0a2cff", "#1fa8ff", "#ffffff"]
+    }
+}

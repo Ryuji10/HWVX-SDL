@@ -1,0 +1,13 @@
+// Fire, but with fewer pixels.
+{
+    "flame": {
+        "picture": "Pixel.png",
+        "recolor": true,
+        "size": 1.8,
+        "upright": true
+    },
+    "trail": {
+        "picture": "Pixel Trail.png",
+        "recolor": true
+    }
+}

@@ -28,6 +28,7 @@
 #include "Port_Mix.h"
 #include "Port_TexPack.h"
 #include "Port_Skins.h"
+#include "Port_CarModel.h"
 #include "Port_Proto.h"
 #include "gx_texrep.h"
 #include "gx_skin.h"
@@ -398,9 +399,12 @@ void Port_TexPackLoaded(void *dataPack, const char *name, unsigned type, unsigne
         if ((file = FileFor(tex)) >= 0 || (inPlace && (file = FileFor(place)) >= 0)) {
             GX_TexRepSet(Gfx_PortTextureImage(ids[i]), file, pack);
         }
-        if (car >= 0) {         /* and what each of its skins has for it */
+        if (car >= 0 && !Port_CarModelHas(pack)) {      /* and what each of its skins has for it */
             Port_SkinsTexture(car, SDL_strrchr(inPlace ? place : tex, '/') + 1, Gfx_PortTextureImage(ids[i]), pack);
         }
+    }
+    if (car >= 0) {
+        Port_CarModelSkins(pack, (unsigned)car);        /* a car with a model of its own: that one's pictures */
     }
 }
 

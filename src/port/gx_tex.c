@@ -1104,6 +1104,7 @@ void *GX_TexGet(const GXTexObj *obj, GXSampler *samp) {
     u64 t0;
     const GXTexMod *mod, *skinMod;
     int file = 0;       /* + 1 */
+    u32 skin = GX_TexObjSkin(obj);
 
     if (d[0] - LIVE_IMAGE < NUM_LIVE) {
         Sampler(d, 1, samp);
@@ -1137,7 +1138,8 @@ void *GX_TexGet(const GXTexObj *obj, GXSampler *samp) {
     squared = fmt >= GX_TF_PORT && Port_PCTexturesLookGC();
     key ^= (u32)squared << 31;
     mod = GX_TexModFor(d[0]);   /* a mod's colour recipe on this texture (gx_texmod.h) */
-    if (g_gxSkin != 0 && GX_SkinFind(g_gxSkin, d[0], &file, &skinMod)) {   /* the skin the car being drawn wears (gx_skin.h) */
+    skin = skin != 0 ? skin : g_gxSkin;
+    if (skin != 0 && GX_SkinFind(skin, d[0], &file, &skinMod)) {   /* the skin the car being drawn wears (gx_skin.h) */
         file++;
         mod = file != 0 || skinMod != NULL ? skinMod : mod;
     }

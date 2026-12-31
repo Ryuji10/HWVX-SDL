@@ -100,6 +100,7 @@
  * A hook point for a feature built elsewhere, a button that calls a
  * function with a weak stub here (port_internal.h): the mod loader on Mods
  * (Port_LauncherMods). */
+#include "versions.h"
 #include "port_internal.h"
 #include "Port_Saves.h"
 #include "xdl.h"
@@ -1312,6 +1313,9 @@ static void DrawPage(Launcher *l) {
         }
         Text(l, 24, SKIP_Y(k) + 26, DIM, "Ticked, the game boots the chosen copy straight away; --launcher,");
         Text(l, 24, SKIP_Y(k) + 37, DIM, "or the hwvx-launcher program, opens this window again.");
+        if (Port_VersionNotice() != NULL) {
+            Wrap(l, 24, SKIP_Y(k) + 58, VIEW_H - 56, 74, 0, 255, 160, 90, Port_VersionNotice());
+        }
         break;
     case TAB_GAMES:
         for (i = 0; i < SRC_COUNT; i++) {
@@ -2902,6 +2906,7 @@ char *Port_Launcher(int open, int window, Port_DataCheck check, Port_DataSearch 
     }
     valid |= PlayingMix(&l);
     if (valid && !open && (l.src.skip || !window)) {
+        Port_VersionPlayed(window);
         chosen = PlayChosen(&l);
         FreeSources(&l.src);
         return chosen;
@@ -2916,6 +2921,7 @@ char *Port_Launcher(int open, int window, Port_DataCheck check, Port_DataSearch 
     } else if (!valid) {
         SDL_snprintf(l.status, sizeof(l.status), "Import your copy of the game to play.");
     }
+    Port_VersionPlayed(0);      /* (what is the matter with the editor's version is on the Play page) */
     if (!SDL_CreateWindowAndRenderer("Hot Wheels: Velocity X", VIEW_W * 3 / 2, VIEW_H * 3 / 2, SDL_WINDOW_RESIZABLE,
                                      &l.window, &l.renderer)) {
         /* no launcher here: play what was chosen, or say why there is nothing */

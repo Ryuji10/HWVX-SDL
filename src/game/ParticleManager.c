@@ -4,6 +4,7 @@
  * simulated in "macro steps" whose length grows with the distance to the
  * cameras, and glide in between. */
 #include "common.h"
+#include "Port_Nitro.h"
 #include "Particle.h"
 
 extern u8 g_particleManager[];
@@ -251,6 +252,15 @@ void CreateParticleSprite(Vector4 *pos, Vector4 *vel, Vector4 *accel, void *owne
         sprite->rot = RandomDirVar(anim->rotBase, anim->rotRange);
         sprite->rotSpeed = RandomAdd(anim->rotSpeedBase, anim->rotSpeedRange);
         sprite->tinted = Particle_Tinted(GETP(sprite->info));
+        sprite->look = Port_NitroFlame();   /* port */
+        if (sprite->look != 0 && (sprite->bit = (u8)Port_NitroBit(&sprite->color.color)) == PORT_NITRO_SPARK) {
+            int upright;
+
+            sprite->sizeMul *= Port_NitroSparkSize(sprite->look, &upright);
+            if (upright) {
+                sprite->rot = sprite->rotSpeed = 0.0f;
+            }
+        }
     }
 }
 
@@ -550,9 +560,11 @@ void ParticleSprite_Render(struct ParticleSprite *sprite) {
     FxBillboard *Gfx_AddBillBoardSprite(u16);
     FxBillboard *bb;
 
-    bb = Gfx_AddBillBoardSprite(GETP(((ParticleSpriteAnim *)GETP(GETP(sprite->info)->anim))->frames)[sprite->frame]);
+    bb = Gfx_AddBillBoardSprite(Port_NitroBitTexture(sprite->look, sprite->bit,       /* port: the nitro's look */
+                                                     (u16)GETP(((ParticleSpriteAnim *)GETP(GETP(sprite->info)->anim))->frames)[sprite->frame]));
     bb->blend = sprite->blend;
     bb->color = sprite->color.color;
+    Port_NitroBitColor(sprite->look, sprite->bit, &bb->color);
     bb->rot = 360.0f - sprite->rot;
     bb->size = sprite->size.value * sprite->sizeMul;
     bb->x = sprite->pos.x;

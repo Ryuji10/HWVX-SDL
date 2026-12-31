@@ -1,3 +1,5 @@
+#include "Port_Sky.h"
+#include "Port_Daylight.h"
 #include "common.h"
 #include "Gfx.h"
 #include "Port_Reflect.h"
@@ -251,6 +253,7 @@ extern u32 m_pointLightMask;
 extern s32 m_curLightState;
 extern s32 m_curEnvmapState;
 void Port_RenderGroupFog(s32 backdrop);   /* port: Render_.c */
+void Port_RenderBlendFog(s32 on);
 void Render_DrawOpaqueGroup(Geometry *geometry, u32 group, void *matrix);
 void EnvMap(Geometry *geometry, u32 group, void *matrix, s32 mode);
 void Gfx_DrawGeometryLOD_Immediate(Geometry *geometry, f32 (*matrix)[4]);
@@ -271,6 +274,7 @@ void Render_GeometryListSplitScreen(void) {
         if (g_CurrentViews & (1 << view)) {
             Gfx_SetRenderWindow(view);
             Render_StateSetScissor();
+            Port_DaylightSky();     /* port: a time of day's (Port_Daylight.c) */
             for (i = 0; i < g_pDL->numOpaqueGroups; i++) {
                 Geometry *geometry = GETP(g_pDL->opaqueGroups[i].geometry);
                 void *matrix = Gfx_GetWorldMatrixState(g_pDL->opaqueGroups[i].matrix);
@@ -285,6 +289,7 @@ void Render_GeometryListSplitScreen(void) {
                     GX_SkinUse(0);
                 }
             }
+            Port_SkySnow();         /* port: snow on what is solid (Port_Daylight.c) */
             for (i = 0; i < g_pDL->numLitGroups; i++) {
                 Geometry *geometry = GETP(g_pDL->litGroups[i].geometry);
                 void *matrix = Gfx_GetWorldMatrixState(g_pDL->litGroups[i].matrix);
@@ -300,6 +305,7 @@ void Render_GeometryListSplitScreen(void) {
                     GX_SkinUse(0);
                 }
             }
+            Port_LightsCast();      /* and the light of the cars' lamps (Port_Lights.c) */
             for (i = 0; i < g_pDL->numAlphaGroups; i++) {
                 Geometry *geometry = GETP(g_pDL->alphaGroups[i].geometry);
                 void *matrix = Gfx_GetWorldMatrixState(g_pDL->alphaGroups[i].matrix);
@@ -324,6 +330,7 @@ void Render_GeometryList(void) {
     void *matrix;
     GXColor color;
 
+    Port_DaylightSky();     /* port: a time of day's (Port_Daylight.c) */
     for (i = 0; i < g_pGDL->numDrawEntries; i++) {
         geometry = GETP(g_pGDL->drawEntries[i].geometry);
         matrix = Gfx_GetWorldMatrixState(g_pGDL->drawEntries[i].matrix);
@@ -346,6 +353,8 @@ void Render_GeometryList(void) {
         void *lodMatrix = Gfx_GetWorldMatrixState(g_pGDL->lodEntries[i].matrix);
         Gfx_DrawGeometryLOD_Immediate(lod, lodMatrix);
     }
+    Port_SkySnow();         /* port: snow on what is solid (Port_Daylight.c) */
+    Port_LightsCast();      /* and the light of the cars' lamps (Port_Lights.c) */
 }
 
 void Render_Geometry(Geometry *geom, f32 *m) {
@@ -406,9 +415,150 @@ void Render_Geometry(Geometry *geom, f32 *m) {
     }
 }
 
+extern GXTexObj m_gxTexObjArray[];
+
+/* port: the vertex setups a group is drawn with (SetTri*VtxDesc*). */
+enum { GROUP_VTX_TRI, GROUP_VTX_ALPHA, GROUP_VTX_NORM, GROUP_VTX_ENV };
+static void Render_DrawGroupPrims(Geometry *lod, GeometryGroup *grp, int vtx);
+s32 Port_DrawDistFog(f32 *start, f32 *end);     /* Port_DrawDist.c */
+
+/* port: a lamp's beam on a level (Port_Lights.c): its texture times the beam's pictures, over what is there. */
+static const LitBeam *s_litBeam;
+
+static void LitMatrix(const f32 t[3][4], const f32 (*m)[4], int rows, u32 id) {
+    f32 out[3][4];
+    int r, c;
+
+    for (r = 0; r < 3; r++) {
+        for (c = 0; c < 4; c++) {
+            out[r][c] = t[r][0] * m[c][0] + t[r][1] * m[c][1] + t[r][2] * m[c][2] + (c == 3 ? t[r][3] : 0.0f);
+        }
+    }
+    GXLoadTexMtxImm(out, id, rows == 3 ? 0 : 1);
+}
+
+static void DrawLit(Geometry *geometry, f32 (*matrix)[4]) {
+    GXColor color = s_litBeam->color;
+    u16 i;
+
+    if (geometry->portLayout != PORT_LAYOUT_INDEXED && geometry->portLayout != PORT_LAYOUT_INDEXED_NOCULL) {
+        return;
+    }
+    LitMatrix(s_litBeam->across, (const f32 (*)[4])matrix, 3, 33);
+    LitMatrix(s_litBeam->along, (const f32 (*)[4])matrix, 2, 36);
+    Render_SetConstColor(&color);
+    for (i = 0; i < geometry->numGroups; i++) {
+        GeometryGroup *grp = &GETP(geometry->groups)[i];
+
+        const UVScroll *scroll = GETP(grp->uvScroll);       /* (every group of the PS2 release has one, most stand still) */
+
+        /* not what is see-through (0x81), only shines (2), isn't drawn (0x4000), or is of the sky (0x8000) */
+        if (grp->blendMode > 1 || (grp->flags & (0x81 | 2 | 0x4000 | 0x8000))) {
+            continue;
+        }
+        Render_SetTextureHandle(grp->textureOverride != 0 ? grp->textureOverride : grp->texture);
+        GXSetNumTexGens(3);
+        GXSetTevColorIn(0, 12, 15, 8, 15);      /* (a new texture sets the first stage as usual: Render_SetTextureHandle) */
+        if (scroll != NULL && (scroll->u != 0.0f || scroll->v != 0.0f)) {
+            f32 slide[3][4] = { { 1.0f, 0.0f, 0.0f, scroll->u }, { 0.0f, 1.0f, 0.0f, scroll->v } };
+
+            GXLoadTexMtxImm(slide, 30, 1);
+            GXSetTexCoordGen2(0, 1, 4, 30, 0, 125);
+        } else {
+            scroll = NULL;
+        }
+        Render_DrawGroupPrims(geometry, grp, (grp->flags & 4) ? GROUP_VTX_NORM : GROUP_VTX_TRI);
+        if (scroll != NULL) {
+            GXSetTexCoordGen2(0, 1, 4, 60, 0, 125);
+        }
+    }
+    Render_SetConstColor(NULL);
+}
+
+/* The snow or sand that lies, in the beam that is set (Port_SkySnowLit): bright in it, in its colour, as thick as it lies. */
+void Port_RenderLitSnow(const f32 *colour) {
+    static const f32 id[4][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
+    GXColor light = s_litBeam->color;
+    int i;
+
+    light.r = (u8)(colour[0] * light.r);
+    light.g = (u8)(colour[1] * light.g);
+    light.b = (u8)(colour[2] * light.b);
+    Gfx_SetWorldMatrix(NULL);
+    LitMatrix(s_litBeam->across, id, 3, 33);
+    LitMatrix(s_litBeam->along, id, 2, 36);
+    Render_SetTextureHandle(Port_SkyPicture(PORT_PIC_SNOW));
+    GXSetNumTexGens(3);
+    GXSetTevColor(1, light);
+    GXSetTevColorIn(0, 15, 15, 15, 2);      /* (after the texture, as there) */
+    for (i = 1; i < 4; i++) {
+        GXSetTevColorIn(i, 15, 15, 15, 0);
+    }
+    /* a last stage takes how thick it lies into the light itself: blended by it instead (as it was), thin snow and
+     * sand came out darker in the beam than beside it */
+    GXSetNumTevStages(7);
+    GXSetTevOrder(6, 255, 255, 4);
+    GXSetTevColorIn(6, 15, 0, 1, 15);
+    GXSetTevColorOp(6, 0, 0, 0, 1, 0);
+    GXSetTevAlphaIn(6, 7, 7, 7, 0);
+    GXSetTevAlphaOp(6, 0, 0, 0, 1, 0);
+}
+
+void Port_RenderLit(const LitBeam *beam) {
+    if (beam != NULL && s_litBeam == NULL) {
+        extern u8 m_fogType;
+        extern f32 m_fogRange1, m_fogRange2;
+        GXColor none = { 0, 0, 0, 255 };
+        f32 start = m_fogRange1, end = m_fogRange2;
+        int i;
+
+        Render_StateAlphaBlendEnable(1);
+        GXSetBlendMode(1, 1, 3, 5);             /* added, the less the brighter it is there: many lamps on one wall don't burn it out */
+        Render_StateZWriteEnable(0);
+        if (Port_DrawDistFog(&start, &end)) {
+            GXSetFog(m_fogType, start, end, 1.0f, 15000.0f, none);  /* the light is lost in the fog, not the fog lit twice */
+        }
+        GXSetTexCoordGen2(1, 0, 0, 33, 0, 125);
+        GXSetTexCoordGen2(2, 1, 0, 36, 0, 125);
+        /* The light on a texture, t: light (1 - (1 - t)^3), so a dark wall is lit well and pale ones and the snow don't
+         * burn out; and a little on what is black (sheen (1 - t)^3): asphalt shines too. Then the beam's two pictures. */
+        GXSetNumTevStages(6);
+        GXSetTevColor(1, beam->sheen);
+        for (i = 1; i < 6; i++) {
+            GXSetTevOp(i, 0);
+            GXSetTevOrder(i, i == 4 ? 1 : i == 5 ? 2 : 0, i == 4 ? 1 : i == 5 ? 2 : 0, 4);
+        }
+        GXSetTevColorIn(1, 0, 15, 8, 15);
+        GXSetTevColorIn(2, 0, 15, 8, 15);
+        GXSetTevColorIn(3, 10, 2, 0, 15);
+        for (i = 1; i < 4; i++) {
+            GXSetTevAlphaIn(i, 7, 7, 7, 0);
+        }
+        GXSetTevColorOp(5, 0, 0, 1, 1, 0);
+        GXLoadTexObj(&m_gxTexObjArray[Port_SkyPicture(PORT_PIC_BEAM)], 1);
+        GXLoadTexObj(&m_gxTexObjArray[Port_SkyPicture(PORT_PIC_RAMP)], 2);
+    } else if (beam == NULL && s_litBeam != NULL) {
+        int i;
+
+        GXSetNumTevStages(1);
+        for (i = 0; i < 7; i++) {
+            GXSetTevOp(i, 0);
+        }
+        Render_SetTextureHandle(0xFFFF);        /* (so the next one sets all of its own again) */
+        Render_StateZWriteEnable(1);
+        Render_StateAlphaBlendEnable(0);
+    }
+    s_litBeam = beam;
+}
+
 void Gfx_DrawGeometryLOD_Immediate(Geometry *geometry, f32 (*matrix)[4]) {
     u16 i;
 
+    if (geometry != NULL && s_litBeam != NULL) {    /* port */
+        Gfx_SetWorldMatrix(matrix == g_identity ? NULL : matrix);
+        DrawLit(geometry, matrix);
+        return;
+    }
     if (geometry != NULL) {
         if (matrix == g_identity) {
             Gfx_SetWorldMatrix(NULL);
@@ -446,9 +596,6 @@ void RenderGroup(Geometry *geometry, u32 group, f32 (*matrix)[4]) {
 
 extern u32 g_IsAnim;
 
-/* port: the vertex setups a group is drawn with (SetTri*VtxDesc*). */
-enum { GROUP_VTX_TRI, GROUP_VTX_ALPHA, GROUP_VTX_NORM, GROUP_VTX_ENV };
-
 /* port: the vertex buffer of a PORT_LAYOUT_INDEXED level (LOD 0xC), the PC
  * release's: pointers to its arrays (strides 16, 4, 8, 16; positions and
  * normals x,y,z and a pad word), 16 zero bytes, then the arrays. Colours or
@@ -485,10 +632,12 @@ static const u16 *GroupIndices(const void *level, u32 group, u32 *count) {
 /* port: a PORT_LAYOUT_INDEXED group. A skinned level's vertices are sorted
  * by bone, with the bones' counts at LOD 0x10 (bone k: matrix slot k). The
  * GX layer keeps the level's vertices and indices on the GPU (gx_mesh.c). */
+static int s_constColor;        /* port: Render_SetConstColor's instead of the vertices' */
+
 static void Render_DrawGroupIndexed(Geometry *lod, GeometryGroup *grp, int vtx) {
     PortPCVertexBuffer *vb = (PortPCVertexBuffer *)GETP(lod->lodDistances);
     GXPortMesh mesh;
-    u32 use = s_groupUse[vtx];
+    u32 use = s_groupUse[vtx], gain;
 
     if (vb == NULL || GETP(grp->displayList) == NULL) {
         return;
@@ -509,6 +658,12 @@ static void Render_DrawGroupIndexed(Geometry *lod, GeometryGroup *grp, int vtx) 
     if (lod->portLayout == PORT_LAYOUT_INDEXED_NOCULL) {
         use |= GX_PORT_NOCULL;
     }
+    gain = lod->unused6 - PORT_LIT;
+    if (gain >= 1 && gain <= 2 && (use & GX_PORT_USE_CLR) && (use & GX_PORT_USE_UV) && !s_constColor) {
+        GXSetTevColorOp(0, 0, 0, (int)gain, 1, 0);
+    } else {
+        gain = 0;
+    }
     if (g_IsAnim && (vtx == GROUP_VTX_NORM || vtx == GROUP_VTX_ENV)) {
         /* the PC's table: four counts, then zero words; a converted GameCube
          * level's (Port_Geometry.c): eight counts */
@@ -517,6 +672,9 @@ static void Render_DrawGroupIndexed(Geometry *lod, GeometryGroup *grp, int vtx) 
         use |= GX_PORT_SKIN;
     }
     GX_PortDrawGroup(&mesh, (u32)(grp - GETP(lod->groups)), use);
+    if (gain != 0) {
+        GXSetTevColorOp(0, 0, 0, 0, 1, 0);
+    }
 }
 
 /* port: a group's primitives, the one place pack geometry is drawn. Every
@@ -560,13 +718,22 @@ void EnvMap(Geometry *geometry, u32 group, void *matrix, s32 mode) {
         Render_StateBlendMode(blend);
         MatrixToMtxTranspose(mtx, GetRenderWindow()->worldView);
         if (!Port_ReflectLive(m_curEnvmapState)) {   /* port: the live picture has its own levels (Port_Reflect.c) */
-            color.r = grp->color.r >> 2;
-            color.g = grp->color.g >> 2;
-            color.b = grp->color.b >> 2;
+            f32 shine = 0.25f * Port_DaylightShine();   /* port: less by night */
+
+            color.r = grp->color.r * shine;
+            color.g = grp->color.g * shine;
+            color.b = grp->color.b * shine;
         }
     } else {
         Render_SetTextureHandle(g_pGDL->envmapStates[m_curEnvmapState].texB);
         MatrixToMtxTranspose(mtx, GetRenderWindow()->worldView);
+        if (!Port_ReflectLive(m_curEnvmapState) && Port_DaylightOn()) {
+            f32 shine = 0.3f + 0.7f * Port_DaylightShine();
+
+            color.r = color.r * shine;
+            color.g = color.g * shine;
+            color.b = color.b * shine;
+        }
     }
     mtx[0][0] *= 0.5f;
     mtx[0][1] *= 0.5f;
@@ -691,6 +858,9 @@ static void DrawAlphaGroup(u16 index) {
         Render_StateZWriteEnable(1);
     }
     Render_StateBlendMode(grp->blendMode);
+    if (Port_DaylightHour() && !g_onebitflag) {
+        Port_RenderBlendFog(grp->blendMode >= 5 && grp->blendMode <= 7);    /* port */
+    }
     MatrixToMtxTranspose(mtx, ag->matrix);
     GXLoadPosMtxImm(mtx, 0);
     GXSetCurrentMtx(0);
@@ -735,6 +905,9 @@ static void DrawAlphaGroup(u16 index) {
 void Render_DrawAlphaGroup(u16 index) {
     GX_SkinUse(g_pGDL->alphaGroups[index].skin);     /* port: in the skin it was listed in (Port_Skins.c) */
     DrawAlphaGroup(index);
+    if (Port_DaylightHour() && !g_onebitflag) {
+        Port_RenderBlendFog(0);     /* port */
+    }
     GX_SkinUse(0);
 }
 
@@ -889,6 +1062,7 @@ void SetTriVtxDesc(void) {
 }
 
 void Render_SetConstColor(GXColor *color) {
+    s_constColor = color != NULL;   /* port */
     if (color != NULL) {
         GXSetChanMatColor(4, *color);
         GXSetChanAmbColor(4, white);

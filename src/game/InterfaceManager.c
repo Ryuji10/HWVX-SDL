@@ -10,6 +10,7 @@
 #include "AttachThing.h"
 #include "Port_CarGrid.h"
 #include "Port_Skins.h"
+#include "Port_Cutscene.h"
 
 /* The target arrow points at the override target, else the main one. */
 static inline Vector4 TargetArrow_GetTargetPos(void) {
@@ -4021,6 +4022,10 @@ void InterfaceManager_Render(void) {
     u32 i;
     Interface *iface;
 
+    /* port: a level's cutscene has the screen (Port_Cutscene.c), but for the pause menu */
+    if (Port_CutsceneDraw(Port_GamePaused())) {
+        return;
+    }
     for (i = 0; i < g_numInterfacesToRender; i++) {
         iface = &g_interfaces[g_interfaceRenderOrder[i]];
         if (*(u32 *)iface != 0 /* interface count */ && (iface->state != 1 || iface->timer != 0) && iface->isChild == 0) {

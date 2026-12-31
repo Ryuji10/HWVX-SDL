@@ -20,7 +20,9 @@
  *   (check.json in it); Port_ModsInstall unpacks one. */
 #include <SDL3/SDL.h>
 #include "common.h"
+#include "versions.h"
 #include "Port_Content.h"
+#include "Port_CarModel.h"
 #include "Port_Mods.h"
 #include "Port_Level.h"
 #include "jsonc.h"
@@ -294,6 +296,9 @@ static SDL_EnumerationResult SDLCALL AddMod(void *userdata, const char *dirname,
         SDL_free(dir);
         SDL_free(file);
         return SDL_ENUM_FAILURE;
+    }
+    if (!Port_VersionReads(Json_GetInt(doc, "needs", 0), Str(doc, "name") != NULL ? Str(doc, "name") : fname)) {
+        Report("%s: made for a newer game: some of it may be missing. Get the newest download.", fname);
     }
     s_mods = m;
     m = &s_mods[s_numMods++];
@@ -1500,13 +1505,44 @@ void Port_ModsPackLoaded(void *dataPack, const char *name, unsigned type, unsign
                         ApplyRecipe(m, pack, e->key, x->key + 8, x);
                     }
                 }
+                if (k == 0 && Str(e, "model") != NULL) {        /* a model of its own (Port_CarModel.c) */
+                    char *file = NULL;
+
+                    if (!SafeName(Str(e, "model")) || SDL_asprintf(&file, "%s%s", m->dir, Str(e, "model")) < 0) {
+                        Report("%s: car %s: its model is not a file of the mod", m->info.name, e->key);
+                    } else {
+                        Port_CarModelPackLoaded(pack, id, file, e);
+                    }
+                    SDL_free(file);
+                }
             }
         }
     }
 }
 
+int Port_ModsCarModel(unsigned car, char **skins) {
+    int i;
+
+    *skins = NULL;
+    for (i = 0; i < s_numMods; i++) {
+        const JsonNode *sec = Enabled(&s_mods[i]) ? Json_Get(s_mods[i].doc, "cars") : NULL, *e;
+        u32 n;
+
+        for (e = sec != NULL && sec->type == JSON_OBJECT ? sec->child : NULL; e != NULL; e = e->next) {
+            if (Str(e, "model") != NULL && Port_ContentIndexOf(PORT_CONTENT_CAR, e->key, &n) && n == car) {
+                if (Str(e, "skins") != NULL && SafeName(Str(e, "skins"))) {
+                    SDL_asprintf(skins, "%s%s/", s_mods[i].dir, Str(e, "skins"));
+                }
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 void Port_ModsPackReleased(void *dataPack) {
     Port_LevelPackReleased(dataPack);   /* a level's own records go with its world */
+    Port_CarModelPackReleased(dataPack);
     if (g_gxTexMods != 0) {
         GX_TexModClear(dataPack);
     }
@@ -1534,6 +1570,38 @@ char *Port_ModsTrackLevel(const char *trackId) {
             continue;
         }
         SDL_asprintf(&path, "%s%s", s_mods[i].dir, level);
+    }
+    return path;
+}
+
+/* A track that says its light, or how it is played, itself (Port_Daylight.h, Port_LevelPlay.h). */
+static int SaysHow(const JsonNode *track) {
+    static const char *const keys[] = { "daylight", "weather", "lights", "walls", "pieces", "roads", "routes", "rivals", "medals", "cutscenes" };
+    size_t i;
+
+    for (i = 0; i < SDL_arraysize(keys); i++) {
+        if (Json_Get(track, keys[i]) != NULL) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A track's entry when it says how the world is lit or how it is played, likewise. Returns its mod.jsonc's path, which
+ * the caller frees. */
+char *Port_ModsTrackDaylight(const char *trackId, const JsonNode **entry) {
+    char *path = NULL;
+    int i;
+
+    *entry = NULL;
+    for (i = s_numMods - 1; trackId != NULL && i >= 0; i--) {
+        const JsonNode *track = Json_Get(Json_Get(s_mods[i].doc, "tracks"), trackId);
+
+        if (SaysHow(track) && Enabled(&s_mods[i])) {
+            *entry = track;
+            SDL_asprintf(&path, "%smod.jsonc", s_mods[i].dir);
+            break;
+        }
     }
     return path;
 }

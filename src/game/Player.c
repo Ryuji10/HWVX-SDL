@@ -10,6 +10,7 @@
 #include "World.h"
 #include "Nav.h"
 #include "Port_OrbitCam.h"
+#include "Port_Cutscene.h"
 
 
 /* Human players read the pad (Player_DefaultControlReader). */
@@ -296,6 +297,9 @@ void Player_Heartbeat(void *arg0) {
             dest = NavHolder_GetFirstWayPoint();
             while (((NavPoint *)NavHolder_GetNavPoint(dest))->type == 1) {
                 dest = ((NavPoint *)NavHolder_GetNavPoint(dest))->nextWayPoint;
+                if (dest == NavHolder_GetFirstWayPoint()) {
+                    break;          /* port: a level's own way may go round (Port_Rivals.c) */
+                }
             }
             if (dest != -1 && cur != -1) {
                 NavHolder_UseMainRouteOnly();
@@ -554,7 +558,7 @@ s32 Player_DefaultControlReader(void *arg0) {
     if (Port_AutopilotDrive(player)) {
         return 1;               /* port, testing: HWVX_AUTOPILOT drives (Port_Autopilot.c); not while held (flags & 1) */
     }
-    if (player->flags & 1) {
+    if ((player->flags & 1) || Port_CutsceneHolds()) {     /* port: or a cutscene plays */
         player->down[3] = 0xFF;
         player->down[2] = 0xFF;
         /* stopped: an upside-down car steers left */
@@ -730,6 +734,10 @@ s32 Player_AIControlReader(Player *player) {
     extern u32 g_playbackStatus;
     s32 element;
 
+    if (Port_CutsceneHolds()) {     /* port: a cutscene plays: it stands */
+        player->down[2] = player->down[3] = 0xFF;
+        return 0;
+    }
     if (player->flags & 1) {
         return 0;
     }

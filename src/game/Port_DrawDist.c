@@ -49,6 +49,7 @@
 #include "Gfx.h"
 #include "Port_Swap.h"
 #include "Port_Online.h"
+#include "Port_Daylight.h"
 
 extern s32 g_quadFileID;
 extern s8 g_bLoadingThreadRunning;
@@ -215,17 +216,14 @@ void Port_DrawDistReleaseAll(void) {
     s_level = PORT_DRAWDIST_NORMAL;
 }
 
-/* DataPack_RefreshQuadPackPtrs for a shadow: its texture ids from the world's
- * texture pack, its shaders noted here instead of in ShaderHolder, no vertex
- * colours. 0 if it references another pack (no retail quadrant does). */
-static s32 RefreshShadow(Extra *e) {
+/* DataPack_RefreshQuadPackPtrs for a copy: its texture ids from the world's texture pack. 0 if it
+ * references another pack (no retail quadrant does). */
+static s32 CopyTextures(WorldQuad *copy) {
     DataPack *pack = PTR(g_worldData.quadPack);
-    QuadPackHeader *header = GETP(((QuadPack *)e->shadow)->header);
-    u8 *base = (u8 *)PTR(((QuadPack *)e->shadow)->gxBase);
+    QuadPackHeader *header = GETP(((QuadPack *)copy)->header);
+    u8 *base = (u8 *)PTR(((QuadPack *)copy)->gxBase);
     s32 *reloc;
-    s32 *shader;
     u32 i;
-    u32 index;
 
     if (pack == NULL || header == NULL) {
         return 0;
@@ -239,6 +237,21 @@ static s32 RefreshShadow(Extra *e) {
     reloc = GETP(header->relocs);
     for (i = 0; i < header->numRelocs; i++, reloc += 2) {
         PortSwap_StoreTextureID(base, reloc[0], GETP(pack->textureIDs)[reloc[1]]);
+    }
+    return 1;
+}
+
+/* The same for a shadow: its shaders are noted here instead of in ShaderHolder, no vertex colours. */
+static s32 RefreshShadow(Extra *e) {
+    DataPack *pack = PTR(g_worldData.quadPack);
+    QuadPackHeader *header = GETP(((QuadPack *)e->shadow)->header);
+    u8 *base = (u8 *)PTR(((QuadPack *)e->shadow)->gxBase);
+    s32 *shader;
+    u32 i;
+    u32 index;
+
+    if (!CopyTextures(e->shadow)) {
+        return 0;
     }
     e->gx = header->numShaders != 0 ? SDL_calloc(header->numShaders, sizeof(ShadowGX)) : NULL;
     shader = GETP(header->shaderList);
@@ -260,17 +273,13 @@ int Port_DrawDistSkipRef(void) {
     return s_copying;
 }
 
-/* Loads our own copy of `quad`'s geometry. */
-static void LoadShadow(Extra *e, WorldQuad *quad, u32 index) {
-    WorldQuad *sh;
-    s32 old;
+/* A copy of `quad` with its geometry read into our own heap; none of the game's things. NULL: it can't be.
+ * Textures: its texture ids put in (else LoadShadow's RefreshShadow does). */
+WorldQuad *Port_DrawDistCopy(WorldQuad *quad, int textures) {
+    s32 old = OSSetCurrentHeap(Port_ExtraHeap());
+    WorldQuad *sh = Allocate(sizeof(WorldQuad), 0, "");
     u32 reads = g_portDiscReads;
-    u64 t0 = SDL_GetTicksNS();
-    u32 inUse;
-    u32 size;
 
-    old = OSSetCurrentHeap(Port_ExtraHeap());
-    sh = Allocate(sizeof(WorldQuad), 0, "");
     if (sh != NULL) {
         *sh = *quad;
         /* only what says where its pack is: none of the game's copy */
@@ -288,7 +297,45 @@ static void LoadShadow(Extra *e, WorldQuad *quad, u32 index) {
     }
     OSSetCurrentHeap(old);
     g_portDiscReads = reads;   /* not the game's reads: HWVX_AUTOINPUT's "+N" waits for those */
+    if (sh != NULL && (GETP(sh->geoms) == NULL || GETP(((QuadPack *)sh)->alloc) == NULL)) {
+        Port_DrawDistCopyFree(sh);
+        sh = NULL;
+    }
+    if (sh != NULL && textures && !s_needsRef) {
+        CopyTextures(sh);
+    }
+    return sh;
+}
+
+void Port_DrawDistCopyFree(WorldQuad *copy) {
+    s32 old = OSSetCurrentHeap(Port_ExtraHeap());
+
+    DataPack_ReleaseQuadPack((QuadPack *)copy);
+    Deallocate(copy);
+    OSSetCurrentHeap(old);
+}
+
+/* put(copy, the quadrant's index, arg) for each copy that is loaded. */
+void Port_DrawDistEach(void (*put)(WorldQuad *quad, u32 index, const u32 *arg), const u32 *arg) {
+    u32 i;
+
+    for (i = 0; i < s_numExtra; i++) {
+        if (s_extra[i].shadow != NULL) {
+            put(s_extra[i].shadow, i, arg);
+        }
+    }
+}
+
+/* Loads our own copy of `quad`'s geometry. */
+static void LoadShadow(Extra *e, WorldQuad *quad, u32 index) {
+    WorldQuad *sh;
+    u64 t0 = SDL_GetTicksNS();
+    u32 inUse;
+    u32 size;
+
+    sh = Port_DrawDistCopy(quad, 0);
     if (sh == NULL) {
+        Port_Log("drawdist: quadrant %u: could not load a copy", index);
         e->failed = 1;
         return;
     }
@@ -303,13 +350,14 @@ static void LoadShadow(Extra *e, WorldQuad *quad, u32 index) {
         e->failed = 1;
         return;
     }
-    if (GETP(sh->geoms) == NULL || GETP(((QuadPack *)sh)->alloc) == NULL || !RefreshShadow(e)) {
+    if (!RefreshShadow(e)) {
         Port_Log("drawdist: quadrant %u: could not load a copy", index);
         ReleaseShadow(e);
         e->failed = 1;
         return;
     }
     sh->loaded = 1;
+    Port_DaylightQuad(sh);
     Port_HeapUsage(Port_ExtraHeap(), &inUse, &size);
     Port_Log("drawdist: quadrant %u loaded (%u KB, %.2f ms); %u copies, %u KB, heap %u / %u KB", index,
              sh->size >> 10, (SDL_GetTicksNS() - t0) / 1e6, s_numShadows, s_shadowBytes >> 10, inUse >> 10,

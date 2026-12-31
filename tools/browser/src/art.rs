@@ -12,9 +12,52 @@ use std::path::Path;
 /// The PS2 prototype's cars: folder names of the skins folder (Port_ProtoCarName).
 pub const BETA: [&str; 3] = ["Fandango", "Sweet 16 II", "Jester"];
 
+/// A mod's car with a model of its own: it has skins as the game's cars do, by its name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct OwnCar {
+    pub name: &'static str,
+    /// the pictures in its model, and which is its body's paint
+    pub pictures: u32,
+    pub body: u32,
+    pub there: bool,
+}
+
+/// Those the game's folder has, or had since the editor was opened: a car's number, past
+/// [`num_cars`], is its place here and stays its own.
+static OWN: std::sync::RwLock<Vec<OwnCar>> = std::sync::RwLock::new(Vec::new());
+
+/// The own cars there are now: name, how many pictures, which is the body's.
+pub fn set_own_cars(cars: Vec<(String, u32, u32)>) {
+    let Ok(mut own) = OWN.write() else { return };
+    own.iter_mut().for_each(|c| c.there = false);
+    for (name, pictures, body) in cars {
+        match own.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&name)) {
+            Some(c) => *c = OwnCar { pictures, body, there: true, ..*c },
+            None => own.push(OwnCar { name: Box::leak(name.into_boxed_str()), pictures, body, there: true }),
+        }
+    }
+}
+
+pub fn own_car(n: usize) -> Option<OwnCar> {
+    OWN.read().ok()?.get(n.checked_sub(num_cars())?).copied()
+}
+
+/// Every car there is: the game's, then the own ones.
+pub fn all_cars() -> Vec<usize> {
+    let own = OWN.read().map(|l| l.iter().enumerate().filter(|c| c.1.there).map(|c| num_cars() + c.0).collect::<Vec<_>>()).unwrap_or_default();
+    (0..num_cars()).chain(own).collect()
+}
+
+pub fn is_car(n: usize) -> bool {
+    n < num_cars() || own_car(n).is_some_and(|c| c.there)
+}
+
 /// A car by the name of its folder in skins/ and engines/.
 pub fn car_by_name(name: &str) -> Option<usize> {
     let n = name.trim();
+    if let Some(i) = all_cars().into_iter().skip(num_cars()).find(|c| car_name(*c).eq_ignore_ascii_case(n)) {
+        return Some(i);
+    }
     if let Some(i) = cars::RETAIL.iter().chain(&BETA).position(|c| c.eq_ignore_ascii_case(n)) {
         return Some(i);
     }
@@ -22,9 +65,9 @@ pub fn car_by_name(name: &str) -> Option<usize> {
     (k < cars::RETAIL.len()).then_some(k)
 }
 
-/// The name of car n (past the 33: the beta cars).
+/// The name of car n (past the 33: the beta cars, then the own ones).
 pub fn car_name(n: usize) -> &'static str {
-    cars::RETAIL.get(n).or_else(|| BETA.get(n.wrapping_sub(cars::RETAIL.len()))).copied().unwrap_or("?")
+    cars::RETAIL.get(n).or_else(|| BETA.get(n.wrapping_sub(cars::RETAIL.len()))).copied().or_else(|| own_car(n).map(|c| c.name)).unwrap_or("?")
 }
 
 pub fn num_cars() -> usize {
@@ -44,7 +87,7 @@ pub fn car_in_text(text: &str) -> Option<(usize, String)> {
         (0, "Twin Mill"), (2, "Overbored"), (3, "MST"), (3, "Suzuka"), (9, "Showstopper"), (9, "Stopper"), (10, "Hammered"), (13, "Deora"), (18, "Rigor"),
         (20, "Splittin Image"), (21, "Greased"), (24, "Sol Aire"), (24, "CX4"), (25, "School Bus"), (28, "Crazy 8s"), (32, "Jet Threat"),
     ];
-    let mut names: Vec<(usize, &str)> = (0..num_cars()).map(|i| (i, car_name(i))).chain(SHORT).collect();
+    let mut names: Vec<(usize, &str)> = all_cars().into_iter().map(|i| (i, car_name(i))).chain(SHORT).collect();
     names.sort_by_key(|(_, n)| std::cmp::Reverse(plain(n).len()));
     let chars: Vec<char> = text.chars().collect();
     for (i, n) in names {

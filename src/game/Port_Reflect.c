@@ -21,6 +21,7 @@
  * angle a lot (Fresnel). The paint's ball is darkened towards its middle by
  * that, and some of the track's own picture is mixed in, which keeps the gloss
  * the cars had in dark places. */
+#include "Port_Daylight.h"
 #include <SDL3/SDL.h>
 #include "common.h"
 #include "Gfx.h"
@@ -29,6 +30,8 @@
 #include "ThingManager.h"
 #include "Destructible.h"
 #include "Port_Reflect.h"
+#include "Port_Rims.h"
+#include "Port_Toppers.h"
 #include "Port_Skins.h"
 
 /* Render_.c */
@@ -162,7 +165,7 @@ static void DrawWorld(World *world, const Vector4 *eye) {
         for (j = 0; j < quad->numGeoms; j++) {
             Geometry *geom = GETP(GETP(quad->geoms)[j].geom);
 
-            if (!BoxOut(geom)) {
+            if (!Port_DaylightHides(geom) && !BoxOut(geom)) {
                 Render_Geometry(geom, &g_identity[0][0]);
             }
         }
@@ -192,6 +195,7 @@ static void DrawCar(CarA *car) {
     Matrix4 *bones = GETP(car->motionState.animMatrices);
     MotionAnim *model = GETP(car->motionState.model);
     CarPartList *list;
+    Geometry *topper;
     Matrix4 mtx __attribute__((aligned(16)));
     u32 i;
 
@@ -200,8 +204,14 @@ static void DrawCar(CarA *car) {
     }
     for (i = 0; i < model->numRigid; i++) {
         MotionPart *e = &GETP(model->rigid)[i];
+        Geometry *drawn = Port_RimPart(i, GETP(e->geom));
 
-        Render_Geometry(GETP(e->geom), (f32 *)&bones[e->mtxIndex]);
+        if (drawn != NULL) {
+            Render_Geometry(drawn, (f32 *)&bones[e->mtxIndex]);
+        }
+    }
+    for (i = 0; Port_TopperPiece((int)i, bones, &topper, &mtx); i++) {
+        Render_Geometry(topper, (f32 *)&mtx);
     }
     list = GETP(GETP(GETP(GETP(car->vehicleIface)->modelRef)->data)->parts);
     for (i = 0; list != NULL && i < list->count; i++) {
@@ -261,6 +271,7 @@ static void DrawFace(World *world, int n, const Vector4 *eye, const int target[4
     Gfx_SetCameraMatrix(&pos, &f.dir, &f.up, &f.left);
     ClipPlanes(&f, &pos);
     Gfx_SetWorldMatrix(NULL);
+    Port_DaylightSky();
     DrawWorld(world, &pos);
     DrawThings(&pos);
     Port_RenderWorldAlpha();

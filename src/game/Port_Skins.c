@@ -28,6 +28,8 @@
 #include "Port_Online.h"
 #include "Port_Proto.h"
 #include "Port_TexPack.h"
+#include "Port_Rims.h"
+#include "Port_Toppers.h"
 #include "Port_Skins.h"
 #include "Port_Collect.h"
 #include "jsonc.h"
@@ -40,8 +42,9 @@ extern VehicleInterfaceData g_vehicleInterfaceData[4];
 
 #define NUM_IFACES 0x12
 #define RETAIL 33
-#define CARS (RETAIL + 36)      /* the release's cars, then the PS2 prototype's own numbers (Port_Proto.h); a mod's car has
-                                 * the skins of the one it is made from */
+#define OWN (RETAIL + 36)       /* the release's cars, then the PS2 prototype's own numbers (Port_Proto.h), then */
+#define CARS (OWN + 24)         /* the mods' cars with a model of their own (s_own); another mod's car has the skins of the
+                                 * one it is made from */
 #define PLAYERS 8
 #define MAX_PAINTS 8
 #define MAX_TEXS 16
@@ -153,10 +156,67 @@ static int s_readyDone;
 
 static int CarOf(unsigned id);
 
+/* The mods' cars that are drawn with a model of their own: their numbers and names now. */
+static struct {
+    unsigned car;
+    char *name, *skins;         /* skins: the mod's folder of them */
+} s_own[CARS - OWN];
+static int s_numOwn;
+/* Player 1's skins for such cars, by the car's name: kept while its mod is off. */
+static struct {
+    char *car, *skin;
+} s_ownPick[64];
+static int s_numOwnPicks;
+
+static void OwnPick(const char *car, const char *skin) {
+    int i;
+
+    for (i = 0; i < s_numOwnPicks && SDL_strcasecmp(s_ownPick[i].car, car) != 0; i++) {
+    }
+    if (i == s_numOwnPicks) {
+        if (skin == NULL || i == (int)SDL_arraysize(s_ownPick)) {
+            return;
+        }
+        s_ownPick[s_numOwnPicks++].car = SDL_strdup(car);
+    }
+    SDL_free(s_ownPick[i].skin);
+    s_ownPick[i].skin = skin != NULL ? SDL_strdup(skin) : NULL;
+}
+
+static void FindOwn(void) {
+    unsigned i;
+    int k, p;
+
+    for (p = 0; p < PLAYERS; p++) {     /* (the numbers may be other cars' now) */
+        for (k = OWN; k < CARS; k++) {
+            SDL_free(s_wanted[p][k]);
+            s_wanted[p][k] = NULL;
+        }
+    }
+
+    while (s_numOwn > 0) {
+        SDL_free(s_own[--s_numOwn].name);
+        SDL_free(s_own[s_numOwn].skins);
+    }
+    for (i = Port_ContentRetailCount(PORT_CONTENT_CAR); i < Port_ContentCount(PORT_CONTENT_CAR) && s_numOwn < CARS - OWN; i++) {
+        const char *name = NULL, *suffix, *thumb;
+
+        if (Port_ContentLook(PORT_CONTENT_CAR, i, &name, &suffix, &thumb) == 1 && name != NULL && Port_ModsCarModel(i, &s_own[s_numOwn].skins)) {
+            for (k = 0; k < s_numOwnPicks; k++) {
+                if (SDL_strcasecmp(s_ownPick[k].car, name) == 0 && s_ownPick[k].skin != NULL) {
+                    s_wanted[0][OWN + s_numOwn] = SDL_strdup(s_ownPick[k].skin);
+                }
+            }
+            s_own[s_numOwn].car = i;
+            s_own[s_numOwn++].name = SDL_strdup(name);
+        }
+    }
+}
+
 /* Skin car i's folder: its name. *inGame: 0 for a beta car this game hasn't. */
 static const char *FolderOf(int i, int *inGame) {
     *inGame = 1;
-    return i < RETAIL ? Port_TexPackCarName(i) : i < CARS ? Port_ProtoCarName((u32)(i - RETAIL), inGame) : NULL;
+    return i < RETAIL ? Port_TexPackCarName(i) : i < OWN ? Port_ProtoCarName((u32)(i - RETAIL), inGame) : i < OWN + s_numOwn ? s_own[i - OWN].name : NULL;
 }
 
 static char *ConfigPath(void) {
@@ -177,7 +237,15 @@ static void SaveConfig(void) {
     if (f != NULL) {
         SDL_IOprintf(f, "# HWVX vehicle skins: the one picked for each car. ready= is which of the\n"
                         "# port's own have been put in the skins folder.\nready=%d\n", s_readyDone);
-        for (i = 0; i < CARS; i++) {
+        for (i = 0; i < s_numOwn; i++) {
+            OwnPick(s_own[i].name, s_wanted[0][OWN + i]);
+        }
+        for (i = 0; i < s_numOwnPicks; i++) {
+            if (s_ownPick[i].skin != NULL) {
+                SDL_IOprintf(f, "own %s=%s\n", s_ownPick[i].car, s_ownPick[i].skin);
+            }
+        }
+        for (i = 0; i < OWN; i++) {
             if (s_wanted[0][i] != NULL) {
                 SDL_IOprintf(f, "%s_%d=%s\n", i < RETAIL ? "car" : "beta", i < RETAIL ? i : i - RETAIL, s_wanted[0][i]);
             }
@@ -214,9 +282,12 @@ static void LoadConfig(void) {
             const char *n = SDL_strchr(line, '_') + 1;
             int car = *n >= '0' && *n <= '9' ? SDL_atoi(n) + (line[0] == 'b' ? RETAIL : 0) : CARS;
 
-            if (car < CARS) {
+            if (car < OWN) {
                 Want(0, car, eq + 1);
             }
+        } else if (eq[1] != 0 && SDL_strncmp(line, "own ", 4) == 0) {
+            *eq = 0;
+            OwnPick(line + 4, eq + 1);
         }
     }
     SDL_free(text);
@@ -627,7 +698,7 @@ u16 Port_SkinPicture(int player, int car, u16 tex) {
     Icon *c = NULL;
     GXTexObj *obj;
 
-    if (at == 0 || tex >= PORT_MAX_TEXTURES) {
+    if (at == 0 || tex >= PORT_ICON_FIRST) {     /* (past the game's own are the mods' pictures: a mod's car) */
         return tex;
     }
     skin = s_first[CarOf((unsigned)car)] + at;
@@ -670,8 +741,12 @@ u16 Port_SkinPicture(int player, int car, u16 tex) {
 }
 
 static void Read(void) {
-    char *dir = Port_SkinsDir(1);
+    char *dir;
     int i;
+
+    LoadConfig();
+    FindOwn();
+    dir = Port_SkinsDir(1);
 
     GX_SkinClear(NULL);         /* what it has points here */
     DropIcons();
@@ -694,6 +769,15 @@ static void Read(void) {
         SDL_EnumerateDirectory(dir, AddCar, NULL);
         s_reading = 0;
         SDL_free(dir);
+    }
+    for (i = 0; i < s_numOwn; i++) {    /* those that come with the car */
+        int car = OWN + i;
+
+        if (s_own[i].skins != NULL) {
+            s_reading = 1;
+            SDL_EnumerateDirectory(s_own[i].skins, AddSkin, &car);
+            s_reading = 0;
+        }
     }
     if (s_count > 0) {
         SDL_qsort(s_skins, (size_t)s_count, sizeof(Skin), BySkin);
@@ -775,6 +859,7 @@ static SDL_EnumerationResult SDLCALL LookAt(void *userdata, const char *dirname,
 static u64 Signature(void) {
     Look l = { 0, 0 };
     char *dir = Port_SkinsDir(1);
+    int i;
 
     if (dir != NULL) {
         SDL_EnumerateDirectory(dir, LookAt, &l);
@@ -784,6 +869,11 @@ static u64 Signature(void) {
         SDL_EnumerateDirectory(dir, LookAt, &l);
         SDL_free(dir);
     }
+    for (i = 0; i < s_numOwn; i++) {
+        if (s_own[i].skins != NULL) {
+            SDL_EnumerateDirectory(s_own[i].skins, LookAt, &l);
+        }
+    }
     return l.h;
 }
 
@@ -792,6 +882,8 @@ void Port_SkinsInit(void) {
         return;
     }
     s_inited = 1;
+    LoadConfig();
+    FindOwn();
     s_signature = Signature();
     Read();
 }
@@ -809,7 +901,7 @@ void Port_SkinsRefresh(void) {
 
 /* ---- a data pack's textures --------------------------------------------------- */
 
-static int CarOf(unsigned id) {
+static int BaseOf(unsigned id) {
     if (id >= Port_ContentRetailCount(PORT_CONTENT_CAR) && id < Port_ContentCount(PORT_CONTENT_CAR)) {
         const char *source;
         u32 data = Port_ContentPackSource("HW_Cars", 0, id, &source);
@@ -822,7 +914,18 @@ static int CarOf(unsigned id) {
             id = of >= 0 ? (unsigned)of : CARS;
         }
     }
-    return id < CARS ? (int)id : -1;
+    return id < OWN ? (int)id : -1;
+}
+
+static int CarOf(unsigned id) {
+    int i;
+
+    for (i = 0; i < s_numOwn; i++) {
+        if (s_own[i].car == id) {
+            return OWN + i;
+        }
+    }
+    return BaseOf(id);
 }
 
 int Port_SkinsFiles(const char ***paths, int first) {
@@ -989,21 +1092,21 @@ void Port_SkinNext(int player, int car) {
 /* ---- the cars ------------------------------------------------------------------- */
 
 /* The number of the car a CarAInfo is, by the pack it is in. */
-static int NumberOf(const void *info) {
+static int NumberOf(const void *info, int (*of)(unsigned id)) {
     u32 k;
 
     for (k = 0; g_StreamingDataPacks[0] != NULL && k < g_MaxStreamingDataPacks[0]; k++) {
         StreamingPack *p = &g_StreamingDataPacks[0][k];
 
         if (p->used && p->loaded && p->refreshed && (const void *)DataPack_GetScript(&p->pack, (s32)p->id) == info) {
-            return CarOf(p->id);
+            return of(p->id);
         }
     }
     return -1;
 }
 
 const char *Port_CarFolderName(const void *info) {
-    int n = NumberOf(info), inGame;
+    int n = NumberOf(info, BaseOf), inGame;
 
     return n >= 0 ? FolderOf(n, &inGame) : NULL;
 }
@@ -1026,14 +1129,42 @@ static int WhoseCar(const CarA *car) {
     return player != NULL && Player_IsHuman((void *)player) && !Port_OnlineIsRemote(player) ? PlayerOf((int)player->port) : -1;
 }
 
+int Port_SkinsWhoseCar(const CarA *car) {
+    return WhoseCar(car);
+}
+
+static int Same(unsigned id) {
+    return (int)id;
+}
+
+int Port_SkinsCarNumber(const void *info) {
+    return NumberOf(info, Same);
+}
+
+int Port_SkinsCarKey(int car, char *out, size_t size) {
+    int i = car >= 0 ? CarOf((unsigned)car) : -1;
+
+    if (i < 0) {
+        return 0;
+    }
+    if (i >= OWN) {
+        SDL_snprintf(out, size, "own %s", s_own[i - OWN].name);
+    } else {
+        SDL_snprintf(out, size, "%s_%d", i < RETAIL ? "car" : "beta", i < RETAIL ? i : i - RETAIL);
+    }
+    return 1;
+}
+
 void Port_SkinCarBegin(CarA *car) {
     int p, n, at;
 
     g_gxSkin = 0;
+    Port_RimCarBegin(car);
+    Port_TopperCarBegin(car);
     if (s_count == 0 || car == NULL || (p = WhoseCar(car)) < 0) {
         return;
     }
-    n = NumberOf(GETP(car->vehicleIface));
+    n = NumberOf(GETP(car->vehicleIface), CarOf);
     if (n >= 0 && (at = s_pick[p][n]) > 0) {
         Locks();
         if (!s_skins[s_first[n] + at - 1].locked) {
@@ -1044,4 +1175,6 @@ void Port_SkinCarBegin(CarA *car) {
 
 void Port_SkinCarEnd(void) {
     g_gxSkin = 0;
+    Port_RimCarEnd();
+    Port_TopperCarEnd();
 }

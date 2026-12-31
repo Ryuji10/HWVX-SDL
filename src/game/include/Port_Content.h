@@ -165,6 +165,8 @@ u32 Port_ContentPackSource(const char *name, u32 type, u32 id, const char **sour
  * data of its own. Item numbers past the base never name a pack directly:
  * 16-79 are the AI's and the worlds'. */
 u32 Port_ContentItemPack(u32 n);
+/* The registered item whose pack this is, or -1. */
+s32 Port_ContentItemOfPack(u32 pack);
 /* After a pack's pointers are fixed up: an aliased car's scripts answer to
  * its own id (DataPack_GetScript). */
 void Port_ContentFixScripts(void *dataPack, const char *name, u32 type, u32 id);

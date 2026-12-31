@@ -4,6 +4,7 @@
 #include "CarA.h"
 #include "WildCard.h"
 #include "Port_CarGrid.h"
+#include "Port_Wear.h"
 #include "Port_Skins.h"
 
 extern VehicleInterfaceData g_vehicleInterfaceData[4];
@@ -101,6 +102,7 @@ void GSI_VehicleItemSelection(void *arg) {
             }
             bReleaseAllPacks = 1;
             Port_SkinsRefresh();   /* port: skins added or changed since */
+            Port_WearRefresh();
             if (data == NULL && msg->sub != 2) {
                 return;
             }

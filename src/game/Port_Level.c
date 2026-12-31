@@ -41,7 +41,7 @@
  *
  * Appends grow an array of the base world: the u32 pointer at `pointer` and
  * the u32 count at `count` of the record LINK names (World: tileCars,
- * objectives; a quadrant's QuadContents: items, fxPoints). The array is copied
+ * objectives; a quadrant's QuadContents: items, fxPoints, instances). The array is copied
  * into one of ours with room for the new elements, and every pointer of the
  * world pack into the old one (its pointer slots, kept as the pack loaded:
  * Port_LevelNotePack) moved to the copy, so base triggers that name tile car 2
@@ -57,12 +57,16 @@
 #include "common.h"
 #include "World.h"
 #include "Trigger.h"
+#include "versions.h"
 #include "Port_Content.h"
 #include "Port_Mods.h"
 #include "Port_Level.h"
+#include "Port_LevelPlay.h"
+#include "Port_Pieces.h"
 #include "Port_OwnLevels.h"
 #include "ThingManager.h"
 #include "jsonc.h"
+#include "Port_Daylight.h"
 
 s32 Trigger_ReleaseTrigger(s32 *arg);
 
@@ -155,6 +159,7 @@ typedef struct LevelStruct {
 } LevelStruct;
 
 #include "Port_LevelFields.inc"
+#include "Port_Cutscene.h"
 
 /* Limits for what a level file may ask for (far above what any level needs). */
 #define LEVEL_MAX_HEX 0x100000      /* bytes of a part or a patch */
@@ -724,7 +729,7 @@ static int TypedAt(const u8 *p, char rec) {
         int grow;               /* its s_growable kind, -1 none */
     } types[] = {
         {'C', "TileCar", 0}, {'O', "WorldObjective", 1}, {'M', "QuadItem", 2}, {'F', "QuadFxPoint", 3},
-        {'P', "TilePath", -1}, {'E', "Teleporter", -1}, {'K', "TileCreature", -1}, {'I', "QuadInstance", -1},
+        {'P', "TilePath", -1}, {'E', "Teleporter", -1}, {'K', "TileCreature", -1}, {'I', "QuadInstance", 4},
         {'V', "WorldVolume", -1},
     };
     const u8 *o;
@@ -1381,6 +1386,9 @@ static int ModeLoad(const char *world, char *err, size_t errSize) {
         return 1;   /* kept from the level's last apply (ApplyFile): not read from disk again */
     }
     ModeRelease();
+    if (!Port_DataHasPack(world)) {
+        return Fail(err, errSize, "modeWorld %s: isn't in this copy of the game", world);
+    }
     Port_TexturesWiden();   /* two worlds' textures at once */
     SDL_strlcpy(s_mode.name, world, sizeof(s_mode.name));
     s_noted.pointers = NULL;
@@ -1440,6 +1448,63 @@ static int ModeLoad(const char *world, char *err, size_t errSize) {
     return 1;
 }
 
+/* Another world of the game's (as the MCP names it), loaded for as long as look() takes: its records only, none of
+ * its triggers, nothing of it kept. 1, or 0 and why. */
+int Port_LevelBorrow(const char *world, void (*look)(World *w, void *arg), void *arg, char *err, size_t errSize) {
+    extern StreamingPack *g_StreamingDataPacks[11];
+    extern u32 g_MaxStreamingDataPacks[11];
+    static char names[24][96];              /* (the pack's slot and the open file's table keep the pointer) */
+    char *name = NULL;
+    void *keepPack = s_noted.pack;
+    u32 *keepPointers = s_noted.pointers, keepCount = s_noted.count;
+    s32 idx;
+
+    if (s_mode.pack != NULL && SameWorld(s_mode.name, world)) {
+        look((World *)GETP(s_mode.pack->base), arg);
+        return 1;
+    }
+    if (!Port_DataHasPack(world)) {
+        return Fail(err, errSize, "%s isn't in this copy of the game", world);
+    }
+    for (idx = 0; idx < (s32)SDL_arraysize(names) && name == NULL; idx++) {
+        if (names[idx][0] == 0 || SDL_strcmp(names[idx], world) == 0) {
+            name = names[idx];
+            SDL_strlcpy(name, world, sizeof(names[0]));
+        }
+    }
+    if (name == NULL || SDL_strcmp(name, world) != 0) {
+        return Fail(err, errSize, "%s: one world too many", world);
+    }
+    s_noted.pointers = NULL;
+    s_noted.pack = NULL;
+    s_noted.count = 0;
+    idx = FileStreaming_LoadDataPack(name, 4, 0, 0);
+    SDL_free(s_noted.pointers);
+    s_noted.pack = keepPack;
+    s_noted.pointers = keepPointers;
+    s_noted.count = keepCount;
+    if (idx < 0 || (u32)idx >= g_MaxStreamingDataPacks[4] || !g_StreamingDataPacks[4][idx].loaded) {
+        if (idx >= 0) {
+            FileStreaming_ReleaseDataPack((u32)idx, 4);
+        }
+        return Fail(err, errSize, "%s: not loaded", world);
+    }
+    {
+        StreamingPack *sp = &g_StreamingDataPacks[4][idx];
+        World *w = GETP(sp->pack.base) != NULL && sp->pack.dataSize >= sizeof(World) ? (World *)GETP(sp->pack.base) : NULL;
+
+        if (w != NULL) {
+            look(w, arg);
+        }
+        if (!sp->refreshed) {
+            sp->pack.numTriggers = 0;       /* (never activated: none to release) */
+        }
+        FileStreaming_ReleaseDataPack((u32)idx, 4);
+        FileStreaming_HeartBeat();          /* (now, not at the end of the frame: the slot may be wanted again) */
+        return w != NULL ? 1 : Fail(err, errSize, "%s: no world in it", world);
+    }
+}
+
 /* h, a handle a level trigger's parameters hold, is one a trigger of the mode pack holds
  * (an interface, a sequence) and leads into the mode pack. */
 static int ModeParamHandle(u32 h) {
@@ -1454,23 +1519,26 @@ World *Port_LevelModeWorld(void) {
 
 /* ---- the things of grown arrays ---------------------------------------------- */
 
-/* The items and effect points a level grows spawn things that point back at their element
+/* The items, effect points and props a level grows spawn things that point back at their element
  * (ItemThing base.trigger and spawner; the element's thing slot): while the level is in, the
  * copy's elements own them; when it goes, the base ones get them back and the level's own
  * release theirs (as a quadrant leaving does, FileStreaming_ReleaseQuadResources). */
 
-/* t, a live thing of the item (2) or emitter (3) pool; else NULL (a stale slot: its pool
- * was released with the world). */
+/* t, a live thing of the item (2), emitter (3) or destructible (4) pool; else NULL (a stale
+ * slot: its pool was released with the world). */
 static Thing *GrowThing(void *t, int kind) {
-    extern u8 g_itemVTable[], g_emitterVTable[];
-    u8 *pool = kind == 2 ? (u8 *)THING_POOLS->items : (u8 *)THING_POOLS->emitters;
-    u32 stride = kind == 2 ? sizeof(THING_POOLS->items[0]) : sizeof(THING_POOLS->emitters[0]);
-    u32 n = kind == 2 ? SDL_arraysize(THING_POOLS->items) : SDL_arraysize(THING_POOLS->emitters);
+    extern u8 g_itemVTable[], g_emitterVTable[], g_destructibleVTable[];
+    u8 *pool = kind == 2 ? (u8 *)THING_POOLS->items : kind == 3 ? (u8 *)THING_POOLS->emitters
+                                                                : (u8 *)THING_POOLS->destructibles;
+    u32 stride = kind == 2 ? sizeof(THING_POOLS->items[0]) : kind == 3 ? sizeof(THING_POOLS->emitters[0])
+                                                                      : sizeof(THING_POOLS->destructibles[0]);
+    u32 n = kind == 2 ? SDL_arraysize(THING_POOLS->items) : kind == 3 ? SDL_arraysize(THING_POOLS->emitters)
+                                                                      : SDL_arraysize(THING_POOLS->destructibles);
     Thing *th = t;
 
     if (th == NULL || (u8 *)th < pool || (u8 *)th >= pool + n * stride || ((u8 *)th - pool) % stride != 0 ||
         (th->flags & (THING_FLAG_RELEASED | THING_FLAG_FREE)) ||
-        (u8 *)GETP(th->vtable) != (kind == 2 ? g_itemVTable : g_emitterVTable)) {
+        (u8 *)GETP(th->vtable) != (kind == 2 ? g_itemVTable : kind == 3 ? g_emitterVTable : g_destructibleVTable)) {
         return NULL;
     }
     return th;
@@ -1505,7 +1573,83 @@ static void GrowElementFresh(u8 *el, int kind) {
         ((QuadItem *)el)->timer = 0;
     } else if (kind == 3) {
         SETP(((QuadFxPoint *)el)->thing, NULL);
+    } else if (kind == 4) {
+        QuadInstance *in = (QuadInstance *)el;
+
+        SETP(in->thing, NULL);
+        in->mode = 1;       /* there from the start, whatever the one it copies does */
+        in->defMode = 1;
     }
+}
+
+/* The things of a grown array's props point at their entry in `to` (in `from` until now). */
+static void GrowMoveProps(u8 *from, u32 size, u8 *to) {
+    u32 i;
+
+    for (i = 0; from != NULL && i < size / sizeof(QuadInstance); i++) {
+        Thing *t = GrowThing(GETP(((QuadInstance *)from)[i].thing), 4);
+
+        if (t != NULL && (u8 *)GETP(t->trigger) == from + i * sizeof(QuadInstance)) {
+            SETP(t->trigger, to + i * sizeof(QuadInstance));
+        }
+    }
+}
+
+/* A level put into or taken out of a world on show (the viewer): the placed objects of the
+ * quadrants that are active already as their entries say now: the level's own made, one it
+ * moved or hid (or no longer does) made again. In the game they come with their quadrant. */
+static void PropsShowNow(World *world) {
+    u8 paused = Trigger_IsTACSystemPaused();
+    int released = 0, pass;
+    u32 q, i;
+
+    Trigger_PauseTACSystem(1);
+    for (pass = 0; pass < 2; pass++) {      /* those that are wrong let go, then those missing made */
+        for (q = 0; q < world->numQuads; q++) {
+            QuadContents *c = GETP(GETP(world->quads)[q].contents);
+
+            for (i = 0; c != NULL && c->dirty && i < c->numInstances; i++) {
+                QuadInstance *in = &GETP(c->instances)[i];
+                ThingRecord *rec = GETP(in->record);
+                Thing *t;
+
+                if (rec == NULL) {
+                    continue;
+                }
+                if (THINGRECORD_IS_STATIC(rec)) {
+                    if (pass == 1) {
+                        FileStreaming_SpawnInstance(in);    /* (its culling radius, its glow) */
+                    }
+                    continue;
+                }
+                t = GrowThing(GETP(in->thing), 4);
+                if (t != NULL && (void *)GETP(t->trigger) != in) {
+                    t = NULL;       /* (a slot reused since) */
+                }
+                if (pass == 0) {
+                    int hidden = t != NULL && (t->flags & 0x200) != 0;
+
+                    if (t != NULL && (t->pos.x != in->pos.x || t->pos.y != in->pos.y || t->pos.z != in->pos.z ||
+                                      SDL_memcmp(&t->quat, &in->quat, sizeof(in->quat)) != 0 ||
+                                      (rec->collides && hidden != (in->mode == 0)))) {
+                        THING_VFN(t, THING_V_RELEASE, void (*)(void *))(t);
+                        released = 1;
+                        t = NULL;
+                    }
+                    if (t == NULL) {
+                        SETP(in->thing, NULL);
+                    }
+                } else if (t == NULL) {
+                    FileStreaming_SpawnInstance(in);
+                }
+            }
+        }
+        if (released) {
+            ThingManagerList_RemoveReleasedThings(&g_thingManager_DARYL.activeList);
+            released = 0;
+        }
+    }
+    Trigger_PauseTACSystem((s8)paused);
 }
 
 /* Applying: the base elements' items point at their copies. */
@@ -1517,6 +1661,8 @@ static void GrowsTakeThings(void) {
 
         if (g->kind == 2 && g->old != NULL && g->mem != NULL) {
             GrowMoveItems(g->old, g->oldSize, g->mem, g->oldSize);
+        } else if (g->kind == 4 && g->old != NULL && g->mem != NULL) {
+            GrowMoveProps(g->old, g->oldSize, g->mem);
         }
     }
 }
@@ -1532,7 +1678,7 @@ static void GrowsGiveBackThings(void) {
         const struct LevelGrow *g = &s_lv.grows[a];
         u32 es = g->elemSize, j;
 
-        if ((g->kind != 2 && g->kind != 3) || g->mem == NULL || es == 0) {
+        if ((g->kind != 2 && g->kind != 3 && g->kind != 4) || g->mem == NULL || es == 0) {
             continue;
         }
         for (j = 0; j < g->size / es; j++) {
@@ -1557,6 +1703,27 @@ static void GrowsGiveBackThings(void) {
                     released = 1;
                 }
                 SETP(q->thing, NULL);
+            } else if (g->kind == 4) {
+                QuadInstance *in = (QuadInstance *)el;
+
+                t = GrowThing(GETP(in->thing), 4);
+                if (t != NULL && (u8 *)GETP(t->trigger) != el) {
+                    t = NULL;   /* (a slot reused since) */
+                }
+                if (j * es < g->oldSize) {
+                    QuadInstance *o = (QuadInstance *)(g->old + j * es);
+
+                    SETP(o->thing, t);
+                    o->mode = in->mode;
+                    o->radius = in->radius;
+                    if (t != NULL) {
+                        SETP(t->trigger, o);
+                    }
+                } else if (t != NULL) {
+                    THING_VFN(t, THING_V_RELEASE, void (*)(void *))(t);
+                    released = 1;
+                }
+                SETP(in->thing, NULL);
             } else {
                 QuadFxPoint *f = (QuadFxPoint *)el;
 
@@ -1594,6 +1761,7 @@ static void Unapply(void) {
     if (s_lv.pack == NULL) {
         return;
     }
+    Port_LevelPlayUndo(s_lv.world);     /* (while the cars and the roads are there) */
     GrowsGiveBackThings();
     /* active triggers of ours out of the trigger lists first (no-op if they
      * weren't activated) */
@@ -1640,10 +1808,16 @@ static void Unapply(void) {
     SDL_zero(s_lv);
 }
 
+static void Looks(World *world, const JsonNode *doc, const char *path);
+static void Play(World *world, const JsonNode *doc, const char *id);
+
 void Port_LevelTakeOut(void *worldPack) {
     if (worldPack != NULL && worldPack == s_lv.pack) {
         Port_Log("level: %s taken out", s_lv.id != NULL ? s_lv.id : "?");
         Unapply();
+        Looks(NULL, NULL, NULL);
+        Play(NULL, NULL, NULL);
+        PropsShowNow((World *)GETP(((DataPack *)worldPack)->base));
     }
 }
 
@@ -1656,6 +1830,8 @@ void Port_LevelPackReleased(void *dataPack) {
     if (dataPack != NULL && dataPack == s_lv.pack) {
         Port_Log("level: %s taken out with its world", s_lv.id != NULL ? s_lv.id : "?");
         Unapply();
+        Looks(NULL, NULL, NULL);
+        Play(NULL, NULL, NULL);
     }
 }
 
@@ -1867,7 +2043,7 @@ static int PatchWord(u8 *at, u32 v) {
 }
 
 /* The arrays a level may grow, by the record that holds them (World: tileCars,
- * objectives; a quadrant's QuadContents: items, fxPoints), with their elements' size. */
+ * objectives; a quadrant's QuadContents: items, fxPoints, instances), with their elements' size. */
 static const struct {
     int quad;                   /* 0: the World, 1: a QuadContents */
     u32 pointer, count, elemSize;
@@ -1878,6 +2054,7 @@ static const struct {
     {0, 0x5C, 0x58, sizeof(WorldObjective), {0x04}},
     {1, 0x18, 0x14, 64, {0x1C, 0x24}},     /* QuadItem: record, thing */
     {1, 0x10, 0x0C, sizeof(QuadFxPoint), {0x24, 0x28, 0x30}},
+    {1, 0x08, 0x04, sizeof(QuadInstance), {0x24, 0x2C}},     /* a prop: record, thing */
 };
 
 _Static_assert(offsetof(TileCar, car) == 0x28 && offsetof(TileCar, item) == 0x54, "TileCar pointers");
@@ -1886,6 +2063,7 @@ _Static_assert(offsetof(QuadFxPoint, thing) == 0x30, "QuadFxPoint.thing");
 _Static_assert(sizeof(TileCar) == 96, "TileCar size");
 _Static_assert(sizeof(WorldObjective) == 8, "WorldObjective size");
 _Static_assert(sizeof(QuadFxPoint) == 64, "QuadFxPoint size");
+_Static_assert(offsetof(QuadContents, instances) == 0x08 && offsetof(QuadContents, numInstances) == 0x04, "instances");
 _Static_assert(offsetof(World, tileCars) == 0x0C && offsetof(World, objectives) == 0x5C, "World arrays");
 _Static_assert(offsetof(QuadContents, items) == 0x18 && offsetof(QuadContents, fxPoints) == 0x10, "QuadContents");
 
@@ -2053,7 +2231,7 @@ static int ApplyAppends(DataPack *pack, const JsonNode *japp, LevelPart *parts, 
             if (!known || k > LEVEL_MAX_APPEND) {
                 SDL_free(recs);
                 return Fail(err, errSize, "append %d: not an array a level grows (World tileCars/objectives, a "
-                            "quadrant's items/fxPoints, once each, at most %d elements)", a, LEVEL_MAX_APPEND);
+                            "quadrant's items/fxPoints/instances, once each, at most %d elements)", a, LEVEL_MAX_APPEND);
             }
         }
         count = *(u32 *)(rec + co);
@@ -2983,6 +3161,7 @@ static int ApplyDoc(DataPack *pack, const JsonNode *doc, char *err, size_t errSi
         Json_GetInt(doc, "format_version", 0) != 1) {
         return Fail(err, errSize, "not a level file (format hwvx-level, format_version 1)");
     }
+    Port_VersionReads(Json_GetInt(doc, "needs", 0), Json_GetString(doc, "name", "a level"));
     s_lv.pack = pack;
     s_lv.world = world;
     s_lv.origTriggers = GETP(pack->triggers);
@@ -3409,6 +3588,34 @@ done:
 
 static int ApplyFileDoc(DataPack *pack, const char *path, char *text, const char *world, char *err, size_t errSize);
 
+/* The level's time of day, weather and lights (Port_Daylight.c), and its own scenery (Port_Pieces.h). path: the file that asks
+ * for them, whose folder a sky's path and a model's are from. A time that can't be isn't a reason to refuse the level: the
+ * world keeps its own light. */
+static void Looks(World *world, const JsonNode *doc, const char *path) {
+    char err[256], *dir = path != NULL ? SDL_strdup(path) : NULL, *cut = NULL, *p;
+
+    for (p = dir; p != NULL && *p; p++) {
+        cut = *p == '/' || *p == '\\' ? p : cut;
+    }
+    if (cut != NULL) {
+        *cut = 0;
+    }
+    if (!Port_DaylightSet(doc, cut != NULL ? dir : NULL, err, sizeof(err))) {
+        Port_Log("level: %s", err);
+        Port_DaylightSet(NULL, NULL, err, sizeof(err));
+    }
+    Port_PiecesSet(world, doc != NULL ? Json_Get(doc, "pieces") : NULL, cut != NULL ? dir : NULL);
+    SDL_free(dir);
+}
+
+/* The walls, roads, rivals and medals it says (Port_LevelPlay.h). */
+static void Play(World *world, const JsonNode *doc, const char *id) {
+    Port_WallsSet(world, Json_Get(doc, "walls"));       /* (first: no road leads through one) */
+    Port_RivalsSet(world, doc);
+    Port_MedalsSet(world, doc, id);
+    Port_CutscenesSet(world, doc, id);
+}
+
 static int ApplyFile(DataPack *pack, const char *path, char *text, const char *world, char *err, size_t errSize) {
     int ok;
 
@@ -3452,6 +3659,11 @@ static int ApplyFileDoc(DataPack *pack, const char *path, char *text, const char
     if (ok) {
         s_lv.id = SDL_strdup(Json_GetString(doc, "id", "?"));
         s_lv.path = SDL_strdup(path);
+        Looks((World *)GETP(pack->base), doc, path);
+        Play((World *)GETP(pack->base), doc, s_lv.id);
+    } else {
+        Looks(NULL, NULL, NULL);
+        Play(NULL, NULL, NULL);
     }
     Json_Free(doc);
     return ok;
@@ -3460,7 +3672,12 @@ static int ApplyFileDoc(DataPack *pack, const char *path, char *text, const char
 int Port_LevelApply(void *worldPack, const char *world, const char *path, char *err, size_t errSize) {
     /* world: the world pack's archive; a level made for another world is
      * refused (its links would walk that world's records as its own) */
-    return ApplyFile(worldPack, path, NULL, world, err, errSize);
+    int ok = ApplyFile(worldPack, path, NULL, world, err, errSize);
+
+    if (ok && s_lv.pack != NULL) {
+        PropsShowNow((World *)GETP(s_lv.pack->base));
+    }
+    return ok;
 }
 
 static void CheckList(void *worldPack, const char *world);
@@ -3470,6 +3687,17 @@ void Port_LevelWorldLoaded(void *worldPack, const char *world, int track) {
     char *path = NULL, *text, id[256], err[256];
 
     Unapply();
+    {
+        /* the track's time of day, for one without a level file (a level's own world pack, or a base level at
+         * another hour); a level file says its own */
+        const JsonNode *entry = NULL;
+
+        path = track >= 0 && Port_ContentIdOf(PORT_CONTENT_TRACK, (u32)track, id, sizeof(id)) ? Port_ModsTrackDaylight(id, &entry) : NULL;
+        Looks((World *)GETP(((DataPack *)worldPack)->base), entry, path);
+        Play(worldPack != NULL ? (World *)GETP(((DataPack *)worldPack)->base) : NULL, entry, id);
+        SDL_free(path);
+        path = NULL;
+    }
     CheckList(worldPack, world);
     if ((text = Port_OwnLevelText(track, worldPack)) != NULL) {     /* a challenge or arena of the port's own */
         if (SDL_getenv("HWVX_LEVEL_DUMP") != NULL) {

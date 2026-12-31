@@ -99,9 +99,14 @@ void Port_ModsPackReleased(void *dataPack);
  * report of an op there isn't. */
 struct JsonNode;
 int Port_ModsRecipe(const char *name, const char *where, const struct JsonNode *ops, float out[12]);
+/* Car `car` is an enabled mod's with a model of its own (Port_CarModel.h): 1, and *skins the folder of the mod's that has
+ * its skins (its entry's "skins"), with its trailing slash (the caller's to free), or NULL. */
+int Port_ModsCarModel(unsigned car, char **skins);
 /* A registered track's level file (its mod's "tracks" entry's "level", a
  * path in the mod's folder; Port_Level.h), or NULL; the caller frees it. */
 char *Port_ModsTrackLevel(const char *trackId);
+struct JsonNode;
+char *Port_ModsTrackDaylight(const char *trackId, const struct JsonNode **entry);
 /* A mod's own file opened by name, "@mod\\<id>\\<path>" (a track's "worldPack", built on this
  * machine): its host path (freed by the caller) and *format (PORT_DATA_*), or NULL. */
 char *Port_ModsResolveFile(const char *name, int *format);

@@ -61,6 +61,7 @@ impl CopySource {
         for (n, v) in &self.triggers {
             write(&trigger_file(to, n)?, &serde_json::to_string_pretty(v).unwrap())?;
         }
+        xdlrs::level::bring_files(&self.dir, &self.level, to).or_else(|e| if e.kind == xdlrs::error::Kind::Level { Ok(()) } else { Err(e.msg) })?; // (one that isn't there: the check says it)
         for n in &self.broken {
             let from = trigger_file(&self.dir, n)?;
             if let Ok(text) = std::fs::read_to_string(&from) {
@@ -256,6 +257,49 @@ impl Project {
 
     pub fn trigger_mut(&mut self, name: &str) -> Option<&mut TriggerFile> {
         self.triggers.iter_mut().find(|t| t.name == name)
+    }
+
+    /// A rival's start is let go with the player's car: put into the car lists of the triggers that begin a level or a
+    /// round and hold the player there (a level made on a free-roam world has `start` and `go`, a battle `round-over`
+    /// and `next-round` too). `player`: the player's start. How many lists it is in now.
+    pub fn wire_start(&mut self, name: &str, player: &str) -> usize {
+        let link = format!("level://starts/{name}");
+        let mut n = 0;
+        for t in self.triggers.iter_mut().filter(|t| ["start", "go", "round-over", "next-round"].contains(&t.name.as_str())) {
+            for a in t.value["actions"].as_array_mut().into_iter().flatten() {
+                if let Some(cars) = a.get_mut("data").and_then(|d| d.get_mut("cars")).and_then(Value::as_array_mut)
+                    && cars.iter().any(|c| c == player)
+                {
+                    if !cars.iter().any(|c| c == &link) {
+                        cars.push(json!(link));
+                    }
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// The start is going: out of every list of cars that has others (one that is only its own is left, and shows as a
+    /// problem: what it is for is not known here).
+    pub fn unwire_start(&mut self, name: &str) {
+        fn walk(v: &mut Value, link: &str) {
+            match v {
+                Value::Object(o) => {
+                    for (k, x) in o {
+                        match x.as_array_mut() {
+                            Some(a) if k == "cars" && a.len() > 1 => a.retain(|c| c != link),
+                            _ => walk(x, link),
+                        }
+                    }
+                }
+                Value::Array(a) => a.iter_mut().for_each(|x| walk(x, link)),
+                _ => {}
+            }
+        }
+        for t in &mut self.triggers {
+            walk(&mut t.value, &format!("level://starts/{name}"));
+        }
     }
 
     /// A field patch of a base record (path: World/0/tileCars/0; field: rotY, pos/x), or None.

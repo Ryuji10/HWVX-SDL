@@ -251,7 +251,7 @@ typedef struct GDL {
     PTR32(void) groupQuadVtx;
     PTR32(void) groupLitTriVtx;
     PTR32(void) unused24CDF0;
-    u16 spriteHeads[PORT_MAX_TEXTURES];     /* port: 0x1FF */
+    u16 spriteHeads[PORT_ALL_TEXTURES];     /* port: 0x1FF */
     u8 unused24D1F2;
 } GDL;
 
@@ -262,7 +262,7 @@ extern DisplayList *g_pDL;
 s32 Gfx_DisplayList_Create(void) {
     u32 i;
 
-    g_pGDL = Allocate(0x24D200 + 2 * (PORT_MAX_TEXTURES - 0x1FF), 0, "");   /* port: wider spriteHeads */
+    g_pGDL = Allocate(0x24D200 + 2 * (PORT_ALL_TEXTURES - 0x1FF), 0, "");   /* port: wider spriteHeads */
     if (g_pGDL == NULL) {
         return 0;
     }
@@ -414,6 +414,11 @@ void *Gfx_Begin_GroupTriShaded(u16 tex, u16 blendMode, u8 unused2) {
         GETP(g_pGDL->groupTris)[n].unused1C = 0.0f;
     }
     return (u8 *)GETP(g_pGDL->groupLitTriVtx) + g_pGDL->groupTriShadedCount * 0x70;
+}
+
+/* port: how many more shaded triangles the frame's list holds */
+int Gfx_PortRoomForTris(void) {
+    return (int)(sizeof(g_pGDL->groupLitTriVtxBuffer[0]) / 0x70) - g_pGDL->groupTriShadedCount;
 }
 
 void Gfx_End_GroupTri(s32 n) {

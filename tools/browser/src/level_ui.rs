@@ -147,7 +147,8 @@ impl Browser {
             start_at: None,
             gadgets: (self.level.summary["mode"] == "battle").then_some(if self.level.random_items { 2 } else { 1 }),
             renderer: self.args.testdrive_renderer.clone(),
-            env: Vec::new(),
+            // (its pickups can give the player's own gadgets)
+            env: self.shell.own_dir.iter().map(|d| ("HWVX_GADGETS_DIR".to_string(), d.join(hwvx_browser::gadget::GADGETS).display().to_string())).collect(),
         }
     }
 
@@ -518,6 +519,7 @@ impl Browser {
         });
         self.new_level_dialog(ui);
         self.rules_window(ui);
+        self.scenery_window(ui);
         if let Some(e) = &self.level.summary_error {
             ui.colored_label(shell::BAD, e);
         }
@@ -604,6 +606,10 @@ impl Browser {
                 all.push(e.clone());
             }
         }
+        if all.is_empty() && self.level.edit.unchecked() {
+            ui.label(egui::RichText::new("Checking the level...").small().weak());
+            return;
+        }
         if all.is_empty() {
             ui.label(egui::RichText::new("✔ No problems found").small().color(shell::GOOD));
             return;
@@ -649,7 +655,8 @@ fn place_of(e: &LevelError) -> (String, Option<Sel>) {
     }
     let mut p = e.path.split('/');
     match (e.file.as_str(), p.next(), p.next()) {
-        ("level.jsonc", Some(k), Some(n)) if ["volumes", "starts", "items", "fxPoints", "timers", "variables", "strings", "objectives"].contains(&k) => (n.to_string(), Some(Sel::Own(k.to_string(), n.to_string()))),
+        ("level.jsonc", Some(k), Some(n)) if ["volumes", "starts", "items", "fxPoints", "props", "pieces", "lights", "walls", "routes", "cutscenes", "timers", "variables", "strings", "objectives"].contains(&k) => (n.to_string(), Some(Sel::Own(k.to_string(), n.to_string()))),
+        ("level.jsonc", Some("daylight" | "weather"), _) => ("time of day and weather".into(), Some(Sel::Sky)),
         ("level.jsonc", Some(k), _) if !k.is_empty() => (k.to_string(), Some(Sel::Settings)),
         ("", ..) => (String::new(), None),
         _ => (e.file.clone(), Some(Sel::Settings)),
@@ -674,6 +681,9 @@ mod tests {
         assert!(matches!(place_of(&e("triggers/go.jsonc", "param/x")), (s, Some(Sel::Trigger(t))) if s == "Trigger go" && t == "go"));
         assert!(matches!(place_of(&e("level.jsonc", "volumes/cp1/radius")), (s, Some(Sel::Own(k, n))) if s == "cp1" && k == "volumes" && n == "cp1"));
         assert!(matches!(place_of(&e("level.jsonc", "world")), (_, Some(Sel::Settings))));
+        assert!(matches!(place_of(&e("level.jsonc", "medals/silver")), (_, Some(Sel::Settings))));
+        assert!(matches!(place_of(&e("level.jsonc", "routes/course/points")), (_, Some(Sel::Own(k, n))) if k == "routes" && n == "course"));
+        assert!(matches!(place_of(&e("level.jsonc", "weather/strength")), (_, Some(Sel::Sky))));
         assert!(matches!(place_of(&e("", "")), (s, None) if s.is_empty()));
     }
 }

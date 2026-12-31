@@ -1,0 +1,7 @@
+// Acid green, with green smoke.
+{
+    "flame": {
+        "colors": ["#3aa800", "#c8ff00", "#ffffe0"],
+        "smoke": "#78ff28"
+    }
+}

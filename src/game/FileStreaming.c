@@ -2,7 +2,10 @@
  * world's .xgc on the loading thread, their objects spawned/released as they
  * become active/inactive, and their item spawn points respawn pickups. Also
  * the pool of streamed data packs (g_StreamingDataPacks). */
+#include "Port_Pieces.h"
+#include "Port_Daylight.h"
 #include "common.h"
+#include "Port_Gadgets.h"
 #include "Port_Proto.h"
 #include "Port_Mods.h"
 #include "Port_Content.h"
@@ -13,6 +16,7 @@
 #include "ThingManager.h"
 #include "Port_TexPack.h"
 #include "Port_Collect.h"
+#include "Port_Shop.h"
 #include "Port_OwnLevels.h"
 
 extern StreamingPack *g_StreamingDataPacks[11];
@@ -60,9 +64,10 @@ void FileStreaming_Initialize(void)
         g_MaxStreamingDataPacks[8] = 3 + 2;
     }
     /* port: a level on another mode's world loads a retail level of its mode beside it, for that
-     * mode's screens (Port_Level.c ModeLoad): two world packs */
-    if (g_MaxStreamingDataPacks[4] < 2) {
-        g_MaxStreamingDataPacks[4] = 2;
+     * mode's screens (Port_Level.c ModeLoad), and for a moment a third for its roads
+     * (Port_LevelBorrow): three world packs */
+    if (g_MaxStreamingDataPacks[4] < 3) {
+        g_MaxStreamingDataPacks[4] = 3;
     }
     /* EXPERIMENT (Port_BattleAI.h): every car keeps its own vehicle pack resident, so the slots
      * have to hold the round's cars: the retail 8 is the retail 4 players + 3 AI + one, and a
@@ -111,6 +116,7 @@ void FileStreaming_ReleaseQuadPacks(void)
     {
     }
     Port_DrawDistReleaseAll();   /* port: the draw distance's own quadrant copies (Port_DrawDist.c) */
+    Port_DaylightWorldGone();    /* port: and the colours of its time of day (Port_Daylight.c) */
     for (i = 0; i < (u32)g_numQuadPacksInMemory; i++)
     {
         if (g_LoadedQuadrants[i] != NULL && g_LoadedQuadrants[i]->loaded != 0)
@@ -184,6 +190,8 @@ void FileStreaming_ResetQuadResources(void)
     WorldQuad *quad;
 
     Port_CollectRestart();          /* port: the hidden pickups */
+    Port_GearsRestart();
+    Port_PiecesRestart();
     Port_OwnLevelRestart();
     paused = Trigger_IsTACSystemPaused();
     Trigger_PauseTACSystem(1);
@@ -242,20 +250,69 @@ typedef struct QuadModeAction {
     PTR32(void) entry;
 } QuadModeAction;
 
+/* An object of an active quadrant made: a static one its shared slaves and culling radius,
+ * any other its destructible. (port: a function of its own, for a level's props put into a
+ * quadrant that is active already, Port_Level.c) */
+void FileStreaming_SpawnInstance(QuadInstance *st) {
+    DestructibleParams sp __attribute__((aligned(16)));
+    QuadModeAction destAction;
+    ThingRecord *record = GETP(st->record);
+    u32 k;
+
+    if (st->mode == QUAD_OBJECT_DESTROYED && st->respawn) {
+        st->mode = 1;
+    } else if (st->mode == QUAD_OBJECT_DESTROYED) {
+        return;
+    } else if (THINGRECORD_IS_STATIC(record)) {
+        SlaveList *slaves = (SlaveList *)record->slaves;
+
+        for (k = 0; k < slaves->count; k++) {
+            SharedSlaves *shared = GETP(GETP(slaves->triggers)[k].data);
+
+            if (shared->active == 0) {
+                shared->active = 1;
+                GETP(shared->list.triggers)[0].holder = SharedSlaveHolder_Get(shared);
+            }
+        }
+        if (record->noDraw == 0) {
+            st->radius = GetBoundingBoxRadius((Vector4 *)((Geometry *)GETP(record->geometry))->bboxMin, &g_zeroVector);
+        } else {
+            st->radius = 1.0f;   /* port: the original loads 1.0f here (@661); the decomp had 1000000.0f */
+        }
+        return;
+    }
+    sp.unused4C = 0;
+    sp.moveType = 0;
+    /* the original passes 0.0f (@662), i.e. "no per-instance draw distance":
+     * Destructible_Init reads this word as drawDist and then falls back to
+     * the record's. The decomp had 1.0f, which culled them beyond 1 unit. */
+    sp.drawDist = st->hasDrawDist ? st->drawDist : 0.0f;
+    sp.pos = st->pos;
+    SETP(sp.record, record);
+    sp.quat = st->quat;
+    sp.angVel = g_zeroVector;
+    sp.vel = g_zeroVector;
+    SETP(st->thing, ThingManager_DARYL_CreateThing(THING_TYPE_DESTRUCTIBLE, &sp));
+    if (GETP(st->thing) != NULL) {
+        SETP(GETP(st->thing)->trigger, st);  /* the thing's spawn entry */
+        destAction.mode = st->mode;
+        destAction.count = 1;
+        SETP(destAction.entry, st);
+        ActionDestructibleChangeMode((u32 *)&destAction);
+    }
+}
+
 /* Make `quads` the active quadrants: release the things of the loaded
  * quadrants no longer in it (queueing their packs for release), then spawn
  * the objects of newly active ones. Static scenery isn't spawned; its shared
  * slaves get a holder and it gets a culling radius instead. */
 void FileStreaming_SetActiveQuadrants(void **quads, u32 count) {
     WorldQuad **active = (WorldQuad **)quads;
-    DestructibleParams sp __attribute__((aligned(16)));
     WorldQuad *release[12];
     EmitterParams dp __attribute__((aligned(16)));
-    QuadModeAction destAction;
     QuadModeAction fxAction;
     u32 numRelease;
     u32 i;
-    u32 k;
     u32 j;
     WorldQuad *quad;
     s8 paused;
@@ -324,50 +381,7 @@ void FileStreaming_SetActiveQuadrants(void **quads, u32 count) {
         if (!c->dirty) {
             c->dirty = 1;
             for (j = 0; j < c->numInstances; j++) {
-                QuadInstance *st = &GETP(c->instances)[j];
-                ThingRecord *record = GETP(st->record);
-
-                if (st->mode == QUAD_OBJECT_DESTROYED && st->respawn) {
-                    st->mode = 1;
-                } else if (st->mode == QUAD_OBJECT_DESTROYED) {
-                    continue;
-                } else if (THINGRECORD_IS_STATIC(record)) {
-                    SlaveList *slaves = (SlaveList *)record->slaves;
-
-                    for (k = 0; k < slaves->count; k++) {
-                        SharedSlaves *shared = GETP(GETP(slaves->triggers)[k].data);
-
-                        if (shared->active == 0) {
-                            shared->active = 1;
-                            GETP(shared->list.triggers)[0].holder = SharedSlaveHolder_Get(shared);
-                        }
-                    }
-                    if (record->noDraw == 0) {
-                        st->radius = GetBoundingBoxRadius((Vector4 *)((Geometry *)GETP(record->geometry))->bboxMin, &g_zeroVector);
-                    } else {
-                        st->radius = 1.0f;   /* port: the original loads 1.0f here (@661); the decomp had 1000000.0f */
-                    }
-                    continue;
-                }
-                sp.unused4C = 0;
-                sp.moveType = 0;
-                /* the original passes 0.0f (@662), i.e. "no per-instance draw distance":
-                 * Destructible_Init reads this word as drawDist and then falls back to
-                 * the record's. The decomp had 1.0f, which culled them beyond 1 unit. */
-                sp.drawDist = st->hasDrawDist ? st->drawDist : 0.0f;
-                sp.pos = st->pos;
-                SETP(sp.record, record);
-                sp.quat = st->quat;
-                sp.angVel = g_zeroVector;
-                sp.vel = g_zeroVector;
-                SETP(st->thing, ThingManager_DARYL_CreateThing(THING_TYPE_DESTRUCTIBLE, &sp));
-                if (GETP(st->thing) != NULL) {
-                    SETP(GETP(st->thing)->trigger, st);  /* the thing's spawn entry */
-                    destAction.mode = st->mode;
-                    destAction.count = 1;
-                    SETP(destAction.entry, st);
-                    ActionDestructibleChangeMode((u32 *)&destAction);
-                }
+                FileStreaming_SpawnInstance(&GETP(c->instances)[j]);
             }
             for (j = 0; j < c->numFxPoints; j++) {
                 QuadFxPoint *dyn = &GETP(c->fxPoints)[j];
@@ -405,6 +419,7 @@ void FileStreaming_HeartBeatItems(void)
     ItemThing *thing;
 
     Port_CollectHeartbeat();        /* port: the hidden pickups */
+    Port_GearsHeartbeat();          /* port: the gold gears disabled cars leave */
     Port_OwnLevelHeartbeat();       /* port: its own challenges and arenas */
     g_LoadedQuadrants[g_numQuadPacksInMemory] = g_pWorldQuadrant;
     g_itemTimer += g_iDeltaTimeMS;
@@ -818,6 +833,7 @@ void *FileStreaming_InitializeDataPack(u32 index, s32 type, s8 refresh)
         Port_ModsPackLoaded(&pack->pack, GETP(pack->name), (u32)type, pack->id); /* port: mods' patches and recipes */
         Port_TexPackLoaded(&pack->pack, GETP(pack->name), (u32)type, pack->id);  /* port: a texture pack's pictures */
         Port_ProtoPackLoaded(&pack->pack, GETP(pack->name), (u32)type, pack->id); /* port: a prototype car in the release */
+        Port_GadgetPackLoaded(&pack->pack, (u32)type, pack->id);     /* port: a gadget of the port's own */
     }
     pack->refreshed = 1;
     return &pack->pack;

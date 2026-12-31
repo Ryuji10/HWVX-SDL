@@ -7,7 +7,7 @@
 
 use crate::error::{Error, Kind, Result};
 use crate::graph::{self, Builder};
-use crate::level::{self, Compiler, Env, Mode, dget, py_float, py_int, read_jsonc, truthy};
+use crate::level::{self, BaseWorld, Compiler, Env, Mode, dget, py_float, py_int, read_jsonc, truthy};
 use crate::py;
 use indexmap::IndexMap;
 use regex::Regex;
@@ -253,7 +253,7 @@ pub fn build_world(env: &Env, project: &Path, base_project: &Path, extract_dir: 
     let pre = w.pre.clone();
     let big = w.b.big;
     let archive = w.b.archive.clone();
-    let lv = read_jsonc(&project.join("level.jsonc"))?;
+    let lv = crate::level_play::prepare(read_jsonc(&project.join("level.jsonc"))?, Some(&BaseWorld::open(base_project)?));
     let world_id = format!("{pre}World/0");
     let world_stem = w.file_of.get(&world_id).cloned().ok_or_else(|| pyerr("KeyError", py::str_repr(&world_id)))?;
     let table = |w: &mut WorldBuild, name: &str| -> Option<String> { w.file_of.get(&format!("{pre}World/0/{name}")).cloned() };
@@ -309,7 +309,7 @@ pub fn build_world(env: &Env, project: &Path, base_project: &Path, extract_dir: 
     for (i, (n, _)) in items_of(dget(&lv, "objectives")?)?.iter().enumerate() {
         names.insert(format!("level://objectives/{n}"), format!("{pre}World/0/objectives/{}", od_n + i));
     }
-    for (kind, arr) in [("items", "items"), ("fxPoints", "fxPoints")] {
+    for (kind, arr) in [("items", "items"), ("fxPoints", "fxPoints"), ("props", "instances")] {
         let mut added: BTreeMap<i128, usize> = BTreeMap::new();
         for (n, it) in items_of(dget(&lv, kind)?)? {
             let q = if it.is_object() { it.get("quad").cloned() } else { None };
@@ -619,6 +619,47 @@ pub fn build_world(env: &Env, project: &Path, base_project: &Path, extract_dir: 
         w.doc_of(&format!("{pre}World/0/quads/{}/contents", s(&q)))?["numFxPoints"] = json!(k);
     }
 
+    // props: copies of placed objects of the world, turned, into their quadrant
+    for (n, pr) in items_of(dget(&lv, "props")?)? {
+        let q = pr.get("quad").cloned().unwrap_or(Value::Null);
+        let tmpl = pr.get("template").map(s).unwrap_or_default();
+        let (Some(m), true) = (level::prop_template().captures(&tmpl), level::is_int(&q)) else {
+            return Err(lerr(format!("level.jsonc/props/{n}: quad and template (a placed object of the world to copy)")));
+        };
+        let sid = format!("{pre}World/0/quads/{}/contents/instances", &m[2]);
+        let idx: usize = m[3].parse().unwrap_or(usize::MAX);
+        let src = if w.file_of.contains_key(&sid) { w.doc_of(&sid)?.get("items").and_then(Value::as_array).and_then(|a| a.get(idx)).cloned() } else { None };
+        let Some(mut it) = src else { return Err(lerr(format!("level.jsonc/props/{n}/template: no such object"))) };
+        let cid = format!("{pre}World/0/quads/{}/contents", s(&q));
+        let aid = format!("{cid}/instances");
+        if !w.file_of.contains_key(&cid) {
+            return Err(lerr(format!("level.jsonc/props/{n}/quad: no quadrant {}", s(&q))));
+        }
+        let p = xyz(&pr.get("pos").cloned().unwrap_or(json!([0, 0, 0])))?;
+        let r = level::prop_quat(&pr);
+        let wv = it.get("pos").and_then(|x| x.get("w")).cloned().unwrap_or(json!(0.0));
+        let im = it.as_object_mut().ok_or_else(|| pyerr("TypeError", "prop"))?;
+        im.insert("pos".into(), json!({"x": f64v(p[0]), "y": f64v(p[1]), "z": f64v(p[2]), "w": wv}));
+        im.insert("quat".into(), json!({"x": f64v(r[0]), "y": f64v(r[1]), "z": f64v(r[2]), "w": f64v(r[3])}));
+        im.insert("mode".into(), json!("on"));
+        im.insert("defMode".into(), json!(1));
+        if let Some(d) = pr.get("drawDist") {
+            im.insert("drawDist".into(), d.clone());
+            im.insert("hasDrawDist".into(), json!(1));
+        }
+        if let Some(b) = pr.get("respawn") {
+            im.insert("respawn".into(), json!(truthy(b) as i32));
+        }
+        if !w.file_of.contains_key(&aid) || !w.doc_of(&aid)?.get("items").is_some_and(Value::is_array) {
+            new_arrays.entry(aid).or_insert_with(|| (cid, "QuadInstance", "numInstances", vec![])).3.push(it);
+            continue;
+        }
+        let arr = w.doc_of(&aid)?["items"].as_array_mut().unwrap();
+        arr.push(it);
+        let k = arr.len();
+        w.doc_of(&cid)?["numInstances"] = json!(k);
+    }
+
     // the arrays of quadrants that had none: raw records of the elements' bytes, the
     // quadrant's contents pointing at them
     for (aid, (cid, sname, count, elems)) in &new_arrays {
@@ -637,7 +678,11 @@ pub fn build_world(env: &Env, project: &Path, base_project: &Path, extract_dir: 
         if let Some(e) = w.layout.last_mut() {
             e["align"] = json!(32);
         }
-        let field = if *sname == "QuadItem" { "items" } else { "fxPoints" };
+        let field = match *sname {
+            "QuadItem" => "items",
+            "QuadInstance" => "instances",
+            _ => "fxPoints",
+        };
         let cd = w.doc_of(cid)?;
         cd[field] = json!(aid);
         cd[*count] = json!(elems.len());

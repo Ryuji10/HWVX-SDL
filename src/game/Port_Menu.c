@@ -65,6 +65,8 @@
  *   select included ("Multi-Player from the One Player screens"). Its data has no
  *   multi-player drag race worlds, so there Multi-Player offers Battle only.
  *
+ * - One Player: "Shop" last, what the gold gears buy (BuildOnePlayer; Port_ShopScreen.c), where there is something
+ *   for sale.
  * - Battle Options online: no Opponents row (there are no AI cars online), the rows
  *   below moving up (HideRow). Local play keeps it, the same screen: a copy made
  *   each time.
@@ -78,8 +80,10 @@
  * line in s_advRowDefs. The Graphics screen is full: seven rows. */
 #include "common.h"
 #include "Port_Content.h"
+#include "Port_Gadgets.h"
 #include "Interface.h"
 #include "Port_CarGrid.h"
+#include "Port_Shop.h"
 #include "Port_TexPack.h"
 #include "Port_Online.h"
 #include "Port_BattleAI.h"
@@ -301,6 +305,7 @@ static const struct {
     { "Sharpness", PORT_CODEVAR_TEXSHARP },  /* of the textures: Normal / Sharp */
     { "Textures", PORT_CODEVAR_TEXPACK },   /* Original, or a texture pack; a longer label runs into the arrow */
     { "Reflection", PORT_CODEVAR_REFLECT },   /* live, on the car: Off / Low / High; an "s" would touch the arrow */
+    { "Car Lights", PORT_CODEVAR_LIGHTS },    /* where it is dark: the lamps of cars, and a glow round the world's. ("Night Lights" would touch the arrow) */
     { "Show FPS", PORT_CODEVAR_FPSHUD },
 };
 #define ADV_ROWS ((u32)(sizeof(s_advRowDefs) / sizeof(s_advRowDefs[0])))
@@ -1866,6 +1871,75 @@ static void BuildOnlineScreens(InterfaceHeader *main, const MainMenu *m) {
     SetText(&s_olWaiting.text[0], &s_olWaiting.objs[s_olWaiting.lineObject[0]], "Waiting...");
 }
 
+/* ---- the shop (Port_Shop.h) ---------------------------------------------------
+ * One Player gets a last row, "Shop": the whole menu is a copy, as the online screens are, and so is the screen the row
+ * opens, with nothing left on it but the ground, the prompts and B back; Port_ShopScreen.c draws the rest. */
+
+static OnlineScreen s_onePlayer, s_shop;
+static RecordCopy s_mainOneRec;
+
+/* The last vehicle select under a car select's wrapper, or itself. */
+static const InterfaceHeader *VehicleSelectOf(const InterfaceHeader *h) {
+    const IfaceObjectDef *objs = h != NULL ? GETP(h->objects) : NULL;
+    u32 i;
+
+    if (h != NULL && h->id == 2) {
+        return h;
+    }
+    for (i = 0; objs != NULL && i < h->numObjects; i++) {
+        if ((objs[i].type == IFACE_DEF_CHILD || objs[i].type == IFACE_DEF_CHILD_SYNC) && GETP(objs[i].child) != NULL &&
+            GETP(*GETP(objs[i].child)) != NULL && GETP(*GETP(objs[i].child))->id == 2) {
+            return GETP(*GETP(objs[i].child));
+        }
+    }
+    return NULL;
+}
+
+/* The One Player menu with the shop; NULL: as it is. */
+static InterfaceHeader *BuildOnePlayer(const InterfaceHeader *onePlayer) {
+    const InterfaceHeader *look = VehicleSelectOf(s_carSelectSolo);
+    const IfaceObjectDef *objs;
+    const IfaceRecord *rec;
+    OnlineTemplate tpl;
+    OnlineRow rows[TEMPLATE_MAX_ROWS];
+    void *sound = NULL;
+    u32 i, first = NONE, last = NONE;
+
+    if (Port_ShopCount() == 0 || look == NULL || !OnlineTemplateOf(&tpl, onePlayer) || tpl.numRows + 1 > TEMPLATE_MAX_ROWS ||
+        tpl.numRows + 1 > MP_MAX_LINES) {
+        return NULL;
+    }
+    objs = GETP(onePlayer->objects);
+    for (i = 0; i < tpl.numRows; i++) {
+        rows[i] = (OnlineRow){DefText(&objs[tpl.row[i]]), RowTarget(onePlayer, tpl.row[i])};
+        if (rows[i].target == NULL) {
+            return NULL;
+        }
+    }
+    rows[i] = (OnlineRow){"Shop", &s_shop.h};
+    BuildOnlineScreen(&s_onePlayer, &tpl, "One Player", 0, tpl.numRows + 1, rows);
+
+    BuildOnlineScreen(&s_shop, &tpl, "Shop", 0, 0, rows);
+    for (i = 0; i < onePlayer->numObjects; i++) {   /* the first child is the ground, the last the prompts: the menu's panel goes */
+        if (objs[i].type == IFACE_DEF_CHILD || objs[i].type == IFACE_DEF_CHILD_SYNC) {
+            first = first == NONE ? i : first;
+            last = i;
+        }
+    }
+    for (i = 0; i < onePlayer->numObjects; i++) {
+        if ((objs[i].type == IFACE_DEF_CHILD || objs[i].type == IFACE_DEF_CHILD_SYNC) && i != first && i != last) {
+            SETP(s_shop.objs[i].conditions, &s_hideAll);
+            s_shop.objs[i].active = 0;
+        }
+    }
+    rec = GETP(objs[tpl.row[0]].record);
+    for (i = 0; i < rec->events.count && sound == NULL; i++) {
+        sound = GETP(GETP(GETP(rec->events.events)[i].def)->sound);
+    }
+    Port_ShopScreenIs(&s_shop.h, look, sound);
+    return &s_onePlayer.h;
+}
+
 static OnlineScreen *OnlineScreenOf(PortOnlineScreen screen) {
     switch (screen) {
     case ONLINE_SCREEN_ONLINE: return &s_olOnline;
@@ -2212,7 +2286,7 @@ static const IfaceStringList *ItemNameList(const InterfaceHeader *h) {
         const IfaceText *t = objs[i].type == IFACE_DEF_TEXT ? GETP(objs[i].sub) : NULL;
         const IfaceStringList *l = t != NULL && t->listMode == 1 ? GETP(t->list) : NULL;
 
-        if (l != NULL && l->fromVar && l->count >= Port_BattleItemsCount()) {
+        if (l != NULL && l->fromVar && l->count >= Port_ContentRetailCount(PORT_CONTENT_ITEM)) {
             return l;
         }
     }
@@ -2228,6 +2302,9 @@ static int IsItemSelect(const InterfaceHeader *h) {
 static const char *WeaponName(u32 id) {
     const IfaceStringList *l = ItemNameList(s_joyrideItem);
 
+    if (id >= Port_ContentRetailCount(PORT_CONTENT_ITEM)) {      /* a gadget of the port's own */
+        return Port_GadgetName((int)(id - Port_ContentRetailCount(PORT_CONTENT_ITEM)));
+    }
     if (l == NULL && s_main != NULL) {
         l = ItemNameList(FindScreen(s_main, IsItemSelect));
     }
@@ -2360,7 +2437,7 @@ static int BuildWeapons(const InterfaceHeader *h, const IfaceObjectDef *objs, co
 
         placed[i] = rows[i];
         for (p = 0; p < pages; p++) {
-            u32 item = p * BATTLE_ITEMS_PER_PAGE + i;
+            u32 item = Port_BattleItemsFirst(p) + i;
 
             s_weaponNames[i][p] = item < Port_BattleItemsCount() ? WeaponName(item) : " ";
         }
@@ -2561,7 +2638,7 @@ static void PatchBattleOptions(InterfaceHeader *h) {
     }
     SetText(&s_battleText, &s_battleObjs[at], "Weapons");
     for (i = 0, off = 0; i < Port_BattleItemsCount(); i++) {
-        off += Port_BattleItemsIsOff(i);
+        off += Port_BattleItemsIsOff(Port_BattleItemsAt(i));
     }
     if (off == 0) {
         snprintf(s_battleValueStr, sizeof(s_battleValueStr), "All");
@@ -2778,7 +2855,7 @@ static void PatchMainMenu(InterfaceHeader *h, const MainMenu *m) {
     u32 row[MAIN_NUM_ROWS];
     u32 n = m->numObjects, insertAt = MAIN_NUM_ROWS, moved = 0, i;
     u8 freeId = 0;
-    InterfaceHeader *quit;
+    InterfaceHeader *quit, *onePlayer;
     IfaceVarList *vars = GETP(h->vars);
 
     FindCardScreens(h, m);
@@ -2821,6 +2898,17 @@ static void PatchMainMenu(InterfaceHeader *h, const MainMenu *m) {
                    &s_olChoose.h);
         row[MAIN_MULTI_PLAYER] = n++;
         insertAt = 1;
+    }
+    /* One Player: with the shop */
+    onePlayer = BuildOnePlayer(RowTarget(h, row[MAIN_ONE_PLAYER]));
+    if (onePlayer != NULL) {
+        RecordCopy *rec = CopyRecord(&s_mainOneRec, &s_mainObjs[row[MAIN_ONE_PLAYER]], GETP(objs[row[MAIN_ONE_PLAYER]].record)->id, 0, 0);
+
+        for (i = 0; i < rec->rec.events.count; i++) {
+            if (rec->defs[i].type == EVENT_GOTO) {
+                SETP(rec->defs[i].target, onePlayer);
+            }
+        }
     }
     /* The pack's rows (their texts, labels too) in the port's spacing, after
      * the new ones made room; the new rows in theirs. */

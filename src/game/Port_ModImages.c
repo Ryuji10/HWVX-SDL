@@ -15,15 +15,17 @@
 #include <SDL3/SDL.h>
 #include "common.h"
 #include "Port_Mods.h"
+#include "Port_Gadgets.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG      /* a level's own sky (Port_Daylight.c) */
 #define STBI_NO_STDIO
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
 #define STBI_NO_FAILURE_STRINGS
-#define STBI_MAX_DIMENSIONS 1024
+#define STBI_MAX_DIMENSIONS 16384
 #define STBI_MALLOC(sz) SDL_malloc(sz)
 #define STBI_REALLOC(p, sz) SDL_realloc(p, sz)
 #define STBI_FREE(p) SDL_free(p)
@@ -119,7 +121,7 @@ static u8 *Decode(const char *path, int *sw, int *sh) {
         Port_Log("content: picture %s: %s", path, SDL_GetError());
     } else if (size > MAX_BYTES) {
         Port_Log("content: picture %s: %u bytes; at most %u", path, (unsigned)size, MAX_BYTES);
-    } else if (!stbi_info_from_memory(data, (int)size, sw, sh, &comp) || *sw <= 0 || *sh <= 0 || *sw > MAX_SIDE || *sh > MAX_SIDE) {
+    } else if (size < 8 || SDL_memcmp(data, "\x89PNG", 4) != 0 || !stbi_info_from_memory(data, (int)size, sw, sh, &comp) || *sw <= 0 || *sh <= 0 || *sw > MAX_SIDE || *sh > MAX_SIDE) {
         Port_Log("content: picture %s: not a PNG of at most %d x %d", path, MAX_SIDE, MAX_SIDE);
     } else if ((px = stbi_load_from_memory(data, (int)size, sw, sh, &comp, 4)) == NULL) {
         Port_Log("content: picture %s: not a PNG the decoder reads", path);
@@ -189,10 +191,46 @@ u8 *Port_PictureRead(const char *path, int max, int *w, int *h) {
     return out;
 }
 
+/* stb_image keeps to one malloc for its result: SDL's, so SDL_free frees it. */
+u8 *Port_PictureDecode(const char *path, const u8 *data, size_t size, int *w, int *h) {
+    void *file = data == NULL && path != NULL ? SDL_LoadFile(path, &size) : NULL;
+    int comp = 0;
+    u8 *px = NULL;
+
+    if ((data = data != NULL ? data : file) != NULL && size < 0x7FFFFFFF) {
+        px = stbi_load_from_memory(data, (int)size, w, h, &comp, 4);
+    }
+    SDL_free(file);
+    return px;
+}
+
+int Port_PictureInfo(const char *path, const u8 *data, size_t size, int *w, int *h) {
+    void *file = data == NULL && path != NULL ? SDL_LoadFile(path, &size) : NULL;
+    int comp = 0, ok;
+
+    data = data != NULL ? data : file;
+    ok = data != NULL && size < 0x7FFFFFFF && stbi_info_from_memory(data, (int)size, w, h, &comp) && *w > 0 && *h > 0;
+    SDL_free(file);
+    return ok;
+}
+
 static u8 *Load(const char *link, int w, int h) {
     char *path = Port_ModsFilePath(link);
     u8 *px, *out = NULL;
-    int sw = 0, sh = 0;
+    int sw = 0, sh = 0, i;
+    size_t size = 0;
+    const void *png = Port_GadgetPicture(link, &size);
+
+    if (png != NULL) {                  /* a gadget of the port's own */
+        px = Port_PictureDecode(NULL, png, size, &sw, &sh);
+        for (i = 0; px != NULL && i < sw * sh * 4; i++) {   /* on black */
+            px[i] = i % 4 != 3 ? (u8)(px[i] * px[i | 3] / 255) : px[i];
+        }
+        out = px != NULL ? Scaled(px, sw, sh, w, h) : NULL;
+        SDL_free(px);
+        SDL_free(path);
+        return out;
+    }
 
     if (path == NULL) {
         Port_Log("content: picture %s: no such file in an enabled mod", link);
@@ -212,7 +250,7 @@ s32 Port_ModImageTexture(const char *link, s32 like) {
     u32 i;
     ModImage *e;
 
-    if (link == NULL || SDL_strncmp(link, "@mod", 4) != 0) {
+    if (link == NULL || (SDL_strncmp(link, "@mod", 4) != 0 && SDL_strncmp(link, "@gadget\\", 8) != 0)) {
         return -1;
     }
     if (like >= 0 && like < PORT_MAX_TEXTURES && ObjW(&m_gxTexObjArray[like]) >= 4 && ObjH(&m_gxTexObjArray[like]) >= 4) {

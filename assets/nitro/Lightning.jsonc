@@ -1,0 +1,15 @@
+// A storm behind you.
+{
+    "flame": {
+        "colors": ["#1e46ff", "#8cc8ff", "#ffffff"],
+        "picture": "Bolt.png",
+        "recolor": true,
+        "size": 2.2,
+        "upright": true
+    },
+    "trail": {
+        "colors": ["#1e46ff", "#8cc8ff", "#ffffff"],
+        "picture": "Bolt Trail.png",
+        "recolor": true
+    }
+}

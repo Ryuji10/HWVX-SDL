@@ -1,11 +1,13 @@
 /* The world: loading state, quadrant visibility and rendering, accessors for
  * its records (World.h), and the script functions for its items, variables
  * and timers. */
+#include "Port_Daylight.h"
 #include "common.h"
 #include "Port_Online.h"
 #include "World.h"
 #include "Trigger.h"
 #include "ThingManager.h"
+#include "Port_Cutscene.h"
 
 
 s32 World_Create(void) {
@@ -352,6 +354,9 @@ void RenderQuadrant(u8 *quadrant) {
         return;
     }
     for (i = 0; i < quad->numGeoms; i++) {
+        if (Port_DaylightHides(GETP(GETP(quad->geoms)[i].geom))) {
+            continue;   /* port: the world's sky, ours is drawn (Port_Daylight.c) */
+        }
         Gfx_DrawGeometry(HND(GETP(GETP(quad->geoms)[i].geom)), HND(NULL));
     }
     for (j = 0; j < GETP(quad->contents)->numInstances; j++) {
@@ -398,6 +403,9 @@ void TimerManager_Heartbeat(void) {
     u8 speed;
     u32 dt;
 
+    if (Port_CutsceneHolds()) {
+        return;     /* port: no clock runs while a cutscene holds the cars */
+    }
     world = WORLD();
     if (world == NULL) {
         return;

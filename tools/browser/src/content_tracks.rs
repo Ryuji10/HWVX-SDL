@@ -218,6 +218,9 @@ fn copy_sources(proj: &Path, to: &Path) -> Result<(), String> {
     }
     std::fs::create_dir_all(to).map_err(|x| e(to, x))?;
     std::fs::copy(proj.join("level.jsonc"), to.join("level.jsonc")).map_err(|x| e(&proj.join("level.jsonc"), x))?;
+    if let Ok(lv) = xdlrs::level::read_jsonc(&proj.join("level.jsonc")) {
+        xdlrs::level::bring_files(proj, &lv, to).map_err(|e| e.msg)?;
+    }
     fn tree(a: &Path, b: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(b)?;
         for x in std::fs::read_dir(a)? {

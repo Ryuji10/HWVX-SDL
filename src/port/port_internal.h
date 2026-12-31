@@ -32,6 +32,8 @@ typedef struct PortState {
                               * the Advanced screen; Port_GfxAniso) */
     int texSharp;            /* 1: the mip bias the game asks for (graphics.cfg texsharp=on; the
                               * Advanced screen; Port_GfxTexSharp), 0: none */
+    int lightsOff;           /* 1: no car lamps and no glows where it is dark (graphics.cfg lights=off; the
+                              * Advanced screen; game/Port_Lights.c) */
     int reflections;         /* PORT_REFLECT_*: live car reflections (graphics.cfg reflections; the
                               * Advanced screen; Port_ReflectSetting) */
     int fpsHud;              /* 1: the frame rate strip (graphics.cfg fpshud=on; the Advanced

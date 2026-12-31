@@ -1,5 +1,7 @@
 #include "common.h"
 #include "CarA.h"
+#include "Port_Daylight.h"
+#include "Gfx.h"
 
 typedef struct ThingLightingData {
     u32 numSteps;           /* 0x00 frames to fade over, -1: never fade */
@@ -97,6 +99,60 @@ void LightManager_Initialize(void) {
 }
 
 
+/* port: the light volumes' sum at a place, 0..255 (Port_Daylight.c: as LightManager_LightThing's parallel light). */
+void LightManager_PortSum(const Vector4 *pos, f32 *rgb) {
+    Vector4 at __attribute__((aligned(16))) = *pos;
+    s32 cell = VolumeManager_GetVolumeCellIndex(&at);
+    u32 n = VolumeManager_GetNumVolumesOfTypeByCell(6, cell), i;
+    int c;
+
+    rgb[0] = g_ambientColor.r;
+    rgb[1] = g_ambientColor.g;
+    rgb[2] = g_ambientColor.b;
+    for (i = 0; i < n; i++) {
+        Volume *volume = PTR(VolumeManager_GetVolumeTypeByIndexByCell(6, i, cell));
+        Light *light;
+        GXColor seq;
+        f32 dist, f;
+
+        if (!IsPointWithinVolume(&at, volume, &dist)) {
+            continue;
+        }
+        light = GETP(volume->light);
+        f = volume->falloff == 0 || dist < volume->innerDist ? 1.0f :
+            1.0f - (dist - volume->innerDist) / (volume->outerDist - volume->innerDist);
+        if (light->type == 3) {
+            VertexColorSeqManager_GetLightColor(light->index, &seq);
+        } else {
+            seq.r = light->r;
+            seq.g = light->g;
+            seq.b = light->b;
+            f = light->subtract ? -f : f;
+        }
+        rgb[0] += f * seq.r;
+        rgb[1] += f * seq.g;
+        rgb[2] += f * seq.b;
+    }
+    for (c = 0; c < 3; c++) {
+        rgb[c] = rgb[c] < 0.0f ? 0.0f : rgb[c] > 255.0f ? 255.0f : rgb[c];
+    }
+}
+
+/* port: every car's light worked out again (the time of day has changed); without one, the light comes from where it
+ * always does (Render_.c). */
+void LightManager_PortAgain(void) {
+    u32 i;
+
+    for (i = 0; i < g_numThingsToLight && i < 0x400; i++) {
+        g_ThingLightingData[i].dirty = 1;
+    }
+    if (!Port_DaylightHour()) {
+        g_state.lightDir.x = 0.5f;
+        g_state.lightDir.y = 0.5f;
+        g_state.lightDir.z = 0.0f;
+    }
+}
+
 void LightManager_LightThing(CarA *thing) {
     Vector4 normal __attribute__((aligned(16)));
     GXColor ambient;
@@ -118,6 +174,9 @@ void LightManager_LightThing(CarA *thing) {
     f32 b;
     f32 f;
     s8 isNew;
+    int day = 0;                /* port: a time of day (Port_Daylight.c) */
+    f32 dayAmbient[3];
+    Vector4 dayDir __attribute__((aligned(16)));
 
     isNew = 0;
     tracked = 1;
@@ -192,6 +251,27 @@ void LightManager_LightThing(CarA *thing) {
                         b += f * light->b;
                     }
                 }
+            }
+        }
+        if (Port_DaylightOn()) {
+            f32 sum[3];
+            u32 k;
+
+            LightManager_PortSum(&thing->base.pos, sum);
+            dayAmbient[0] = dayAmbient[1] = dayAmbient[2] = 100.0f;
+            for (k = 0; k < g_numDirectionalLights; k++) {
+                normal = thing->base.axis[2];
+                f = PSVECDotProduct(g_directionalLights[k], &normal);
+                if (f > 0.0f) {
+                    dayAmbient[0] += f * g_directionalLights[k]->r;
+                    dayAmbient[1] += f * g_directionalLights[k]->g;
+                    dayAmbient[2] += f * g_directionalLights[k]->b;
+                }
+            }
+            if ((day = Port_DaylightCar(&thing->base.pos.x, sum, dayAmbient)) != 0) {
+                r = sum[0];
+                g = sum[1];
+                b = sum[2];
             }
         }
         if (tracked) {
@@ -288,6 +368,11 @@ void LightManager_LightThing(CarA *thing) {
             r += f * g_directionalLights[i]->r;
             g += f * g_directionalLights[i]->g;
             b += f * g_directionalLights[i]->b;
+        }
+        if (day) {
+            r = dayAmbient[0];
+            g = dayAmbient[1];
+            b = dayAmbient[2];
         }
         if (tracked) {
             if (data->numSteps != 0xFFFFFFFF && data->numSteps != 1) {
@@ -422,14 +507,23 @@ void LightManager_LightThing(CarA *thing) {
             }
         }
     }
+    if (Port_DaylightHour()) {
+        dayDir.x = Port_DaylightSunDir()[0];
+        dayDir.y = Port_DaylightSunDir()[1];
+        dayDir.z = Port_DaylightSunDir()[2];
+        dayDir.w = 0.0f;
+        day = 1;
+    } else {
+        day = 0;
+    }
     if (tracked) {
         Gfx_SetAmbientColor(&data->ambient);
-        Gfx_SetParallelLight(&data->parallel, NULL);
+        Gfx_SetParallelLight(&data->parallel, day ? &dayDir : NULL);
         LightHolder_SetRenderState(&thing->base.pos);
         return;
     }
     Gfx_SetAmbientColor(&ambient);
-    Gfx_SetParallelLight(&parallel, NULL);
+    Gfx_SetParallelLight(&parallel, day ? &dayDir : NULL);
     LightHolder_SetRenderState(&thing->base.pos);
 }
 

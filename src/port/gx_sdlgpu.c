@@ -1261,6 +1261,7 @@ static void GPU_CopyDisp(const int src[4]) {
     Flush();
     cmd = Cmd();
     if (s.swapTex == NULL) {
+        Uint64 asked = SDL_GetTicksNS();
         bool ok;
 
         GPU_ApplyVSync();
@@ -1280,6 +1281,7 @@ static void GPU_CopyDisp(const int src[4]) {
                 Shrug("SDL_AcquireGPUSwapchainTexture");
             }
         }
+        Port_RunLogWaited(SDL_GetTicksNS() - asked);
         if (s.swapTex == NULL) {   /* minimized */
             return;
         }

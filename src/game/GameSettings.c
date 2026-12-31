@@ -4,7 +4,9 @@
 #include "Port_BattleAI.h"
 #include "Port_Content.h"
 #include "Port_Collect.h"
+#include "Port_Shop.h"
 #include "Port_OwnLevels.h"
+#include "Port_Gadgets.h"
 #include "Port_BattleItems.h"
 #include "Port_Saves.h"
 #include "CarA.h"
@@ -176,7 +178,9 @@ void GameSetting_Init(void) {
         Port_ContentBindGameData(g_HotWheelsGameData.cars, g_HotWheelsGameData.tracks, g_HotWheelsGameData.items);
         Port_ContentFromGameData();
         Port_OwnLevelsNew();
+        Port_GadgetsUnlock();
         Port_CollectNew();          /* no hidden pickup found yet (Port_Collect.h) */
+        Port_ShopNew();             /* no gold gears, nothing bought (Port_Shop.h) */
         break;
     case 1:
         g_gameInfo[1].version = 0xE830;
@@ -2180,6 +2184,7 @@ u8 GameSettings_SaveGame(void) {
         s_portSaveIndex = 1;   /* port: a save goes to slot 0 */
         Port_OwnLevelsSaved(g_saveFileName);
         Port_CollectSaved(g_saveFileName);
+        Port_ShopSaved(g_saveFileName);
     }
     return g_codeVariables.mcResults[0];
 #undef g_saveFileCheckSum
@@ -2247,6 +2252,7 @@ void GameSettings_PortOnlineBegin(void) {
     Port_ContentStash(0);   /* and the entries past its arrays */
     Port_OwnLevelsStash(0);
     Port_CollectStash(0);   /* and the hidden pickups found */
+    Port_ShopStash(0);
 }
 
 void GameSettings_PortOnlineEnd(void) {
@@ -2255,6 +2261,7 @@ void GameSettings_PortOnlineEnd(void) {
     Port_ContentStash(1);
     Port_OwnLevelsStash(1);
     Port_CollectStash(1);
+    Port_ShopStash(1);
     s_portUnlocked = 0;
 }
 
@@ -2361,7 +2368,9 @@ u8 GameSettings_LoadGame(void) {
         Port_ContentFromGameData();
         Port_ContentLoadKept(GameSettings_PortKept(slot));
         Port_OwnLevelsLoaded(saved->settings.slots[slot].name);
+        Port_GadgetsUnlock();
         Port_CollectLoaded(saved->settings.slots[slot].name);   /* and the hidden pickups found (Port_Collect.h) */
+        Port_ShopLoaded(saved->settings.slots[slot].name);      /* the gold gears and what they bought (Port_Shop.h) */
         if (g_HotWheelsGameData.vehicle < -1 || g_HotWheelsGameData.vehicle >= (s32)Port_ContentCount(PORT_CONTENT_CAR) ||
             (g_HotWheelsGameData.vehicle >= 0 && Port_ContentReserved(PORT_CONTENT_CAR, (u32)g_HotWheelsGameData.vehicle))) {
             g_HotWheelsGameData.vehicle = 0;

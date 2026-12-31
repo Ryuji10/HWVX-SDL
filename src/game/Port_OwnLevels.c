@@ -18,7 +18,8 @@
  *     "any_order": true, "keep_health": 75, "air_time": 10, "stunt_points": 3000
  *   }
  *
- * An arena has "starts" (two or more: the first is the player's), "pickups" (weapons, "any weapon",
+ * An arena has "starts" (two or more: the first is the player's), "pickups" (weapons, a gadget of the port's
+ * own by its name too (Port_Gadgets.h), "any weapon",
  * "bonus points"; "back": seconds) and "edge": points round it, joined by a wall nothing gets through.
  * "ways" are where its opponents can drive, "links" which of them lead to which (a third number, 1: that
  * way only): most free-roam worlds have none of the game's own. The maker writes them as it is driven.
@@ -41,9 +42,11 @@
 #include "Trigger.h"
 #include "World.h"
 #include "Port_BattleItems.h"
+#include "Port_Gadgets.h"
 #include "Port_Collect.h"
 #include "Port_Content.h"
 #include "Port_Level.h"
+#include "Port_LevelPlay.h"
 #include "Port_Online.h"
 #include "Port_OwnLevels.h"
 #include "level_data.h"              /* generated: s_shipped (CMakeLists.txt) */
@@ -53,7 +56,6 @@ extern s32 g_iDeltaTimeMS;
 
 enum { MAX_LEVELS = 200 };
 enum { NEAR = 420, FAR = 500, DRAW = 380 };     /* pickups: made within, let go beyond, drawn within */
-enum { WALL = 7 };                              /* how near an arena's edge a car's middle gets */
 
 static OwnLevel *s_levels[MAX_LEVELS];
 static int s_num;
@@ -62,12 +64,13 @@ static const char *const s_worlds[OWN_WORLDS] = { "Monument City", "Turbine Sand
 
 enum { FOR_CHALLENGE = 1, FOR_ARENA = 2, GOAL = 4 };    /* GOAL: a challenge is won with all of them */
 #define ANY 0xFFFF
-static const struct {
+enum { OWN = 80, OWN_GADGETS = 32 };            /* packs from OWN on: the port's own gadgets (Port_Gadgets.h), in their order */
+static struct {
     const char *name;
     u16 pack;                   /* in the item archive */
     u8 use;
     s16 seconds;                /* on the clock */
-} s_items[] = {
+} s_items[18 + OWN_GADGETS] = {
     { "any weapon", ANY, FOR_ARENA, 0 },
     { "ripper wheels", 0, FOR_ARENA, 0 }, { "armor repair", 1, FOR_ARENA | FOR_CHALLENGE, 0 }, { "oil drum", 2, FOR_ARENA, 0 },
     { "laser cannon", 3, FOR_ARENA, 0 }, { "sonic boom", 4, FOR_ARENA, 0 }, { "atom blaster", 5, FOR_ARENA, 0 },
@@ -77,7 +80,7 @@ static const struct {
     { "gold gear", 23, FOR_CHALLENGE | GOAL, 0 }, { "silver gear", 20, FOR_CHALLENGE | GOAL, 0 },
     { "time bonus", 70, FOR_CHALLENGE, 5 }, { "time penalty", 76, FOR_CHALLENGE, -5 },
 };
-#define NUM_ITEMS ((int)SDL_arraysize(s_items))
+static int s_numItems = 18;
 enum { PASSED = 70 };                           /* the item whose effect a checkpoint gives */
 
 /* The level the world loaded is one of, or the one being tried in the maker. */
@@ -107,7 +110,7 @@ static struct Spawn {
     s32 wait;                   /* ms before it may be made */
     int taken;                  /* for good */
 } s_spawn[OWN_MAX_ITEMS];
-static ItemRecord *s_record[80];                /* by pack */
+static ItemRecord *s_record[OWN + OWN_GADGETS]; /* by pack */
 static Vector4 s_target __attribute__((aligned(16)));
 
 /* ---- names ---------------------------------------------------------------------------------- */
@@ -117,18 +120,18 @@ const char *Port_OwnWorldName(int world) {
 }
 
 int Port_OwnItemCount(void) {
-    return NUM_ITEMS;
+    return s_numItems;
 }
 
 const char *Port_OwnItemName(int item) {
-    return item >= 0 && item < NUM_ITEMS ? s_items[item].name : "?";
+    return item >= 0 && item < s_numItems ? s_items[item].name : "?";
 }
 
 int Port_OwnItemNext(int item, int kind) {
     int i, use = kind == OWN_ARENA ? FOR_ARENA : FOR_CHALLENGE;
 
-    for (i = 1; i <= NUM_ITEMS; i++) {
-        int k = (item + i + NUM_ITEMS) % NUM_ITEMS;
+    for (i = 1; i <= s_numItems; i++) {
+        int k = (item + i + s_numItems) % s_numItems;
 
         if (s_items[k].use & use) {
             return k;
@@ -140,7 +143,7 @@ int Port_OwnItemNext(int item, int kind) {
 static int ItemOf(const char *name) {
     int i;
 
-    for (i = 0; i < NUM_ITEMS; i++) {
+    for (i = 0; i < s_numItems; i++) {
         if (SDL_strcasecmp(s_items[i].name, name) == 0) {
             return i;
         }
@@ -650,6 +653,11 @@ void Port_OwnLevelsInit(void) {
     char *dir = Port_ExtrasDir(), *shipped = NULL;
     int i;
 
+    for (i = 0; i < SDL_min(Port_GadgetCount(), OWN_GADGETS); i++) {
+        s_items[s_numItems].name = SDL_strlwr(SDL_strdup(Port_GadgetName(i)));
+        s_items[s_numItems].pack = (u16)(OWN + i);
+        s_items[s_numItems++].use = FOR_ARENA;
+    }
     ReadDir(OwnDir(), 0);
     if (dir != NULL) {
         SDL_asprintf(&shipped, "%slevels/", dir);
@@ -1234,16 +1242,62 @@ static ItemRecord *Record(const char *itemPack, u32 pack) {
         return NULL;
     }
     if (s_record[pack] == NULL) {
-        s32 slot = FileStreaming_LoadDataPack((void *)(itemPack != NULL ? itemPack : "HW_Items"), 2, pack, 0);
+        u32 real = pack >= OWN ? Port_ContentItemPack(Port_GadgetItem((int)pack - OWN)) : pack;
+        s32 slot = FileStreaming_LoadDataPack((void *)(itemPack != NULL ? itemPack : "HW_Items"), 2, real, 0);
         DataPack *p = slot >= 0 ? FileStreaming_InitializeDataPack((u32)slot, 2, 1) : NULL;
 
         if (p != NULL) {
-            s_record[pack] = (ItemRecord *)DataPack_GetScript(p, (s32)pack);
+            s_record[pack] = (ItemRecord *)DataPack_GetScript(p, (s32)real);
         } else {
             Port_Log("levels: pickup pack %u did not load", (unsigned)pack);
         }
     }
     return s_record[pack];
+}
+
+static const char *s_itemPack;
+
+/* A name of s_items', or another gadget's (its file's name). */
+static int Named(const char *name) {
+    int i = ItemOf(name);
+
+    if (i < 0) {
+        for (i = 0; i < Port_GadgetCount(); i++) {
+            if (SDL_strcasecmp(Port_GadgetKey(i), name) == 0) {
+                return ItemOf(s_items[18 + i].name);
+            }
+        }
+        i = -1;
+    }
+    return i;
+}
+
+void Port_OwnItemWanted(const char *name) {
+    int i = Named(name), k;
+
+    if (i >= 0 && s_items[i].pack != ANY) {
+        Record(s_itemPack, s_items[i].pack);
+    }
+    for (k = 0; i >= 0 && s_items[i].pack == ANY && k < OWN + Port_GadgetCount(); k = k == 11 ? OWN : k + 1) {
+        if (k > 1) {                            /* (not the ripper wheels, which are the car's, nor a repair) */
+            Record(s_itemPack, (u32)k);
+        }
+    }
+}
+
+struct ItemRecord *Port_OwnItemRecord(const char *name) {
+    int i = Named(name), k, n = 0;
+    u32 on[12 + OWN_GADGETS];
+
+    if (i < 0 || s_items[i].pack != ANY) {
+        return i >= 0 ? s_record[s_items[i].pack] : NULL;
+    }
+    for (k = 2; k < OWN + Port_GadgetCount(); k = k == 11 ? OWN : k + 1) {
+        if (s_record[k] != NULL && s_record[k]->type == ITEM_TYPE_WILDCARD) {
+            on[n++] = (u32)k;
+        }
+    }
+    return n > 0 ? s_record[on[RandomNumberGenerator_GetRandomInteger(0, n - 1)]] : NULL;
 }
 
 static void Spawns(const OwnLevel *l) {
@@ -1255,8 +1309,20 @@ static void Spawns(const OwnLevel *l) {
     }
 }
 
-/* The arena's own roads for its opponents, in place of the world's: its ways within the edge, or without any a
- * straight line between all starts and pickups that are near each other. */
+static const char *WorldPath(int world) {
+    static char path[48];
+
+    SDL_snprintf(path, sizeof(path), "worlds_\\sp_\\joyride_\\world%d", world + 1);
+    return path;
+}
+
+static int InTheRing(const f32 *pos) {
+    return s_run.level == NULL || s_run.level->numPosts < 3 || Within(s_run.level, pos[0], pos[2]);
+}
+
+/* The arena's own roads for its opponents, in place of the world's: its ways within the edge; without any those the
+ * game's missions there have (Port_Rivals.c), or a straight line between all starts and pickups that are near each
+ * other. */
 static void Roads(const OwnLevel *l) {
     enum { MAX = OWN_MAX_WAYS, EACH = 12 };
     static NavData s_nav;
@@ -1266,6 +1332,9 @@ static void Roads(const OwnLevel *l) {
     s16 at[MAX];
     int i, k, n = 0, own = l->numWays >= 4;
 
+    if (!own && Port_RoadsOfTheGame(WORLD(), WorldPath(l->world), InTheRing) >= 8) {
+        return;
+    }
     SDL_zeroa(s_points);
     for (i = 0; i < (own ? l->numWays : l->numStarts + l->numItems) && n < MAX; i++) {
         const f32 *p = own ? l->way[i] : i < l->numStarts ? l->starts[i].pos : l->item[i - l->numStarts].pos;
@@ -1322,15 +1391,21 @@ static void Roads(const OwnLevel *l) {
     Port_Log("levels: %s: its opponents have %d ways to drive%s", l->file, n, own ? "" : " (made up from its starts and pickups)");
 }
 
+/* Has the battle's menu this weapon off? */
+static int WeaponOff(u32 pack) {
+    return (pack < 12 || pack >= OWN) && Port_BattleItemsIsOff(pack >= OWN ? Port_GadgetItem((int)pack - OWN) : pack);
+}
+
 void Port_OwnLevelWorld(const char *itemPack) {
     OwnLevel *l = s_run.level;
     int i, k, none = GameSettings_GetCodeVariable(0x134, 0) == 0;
 
     SDL_zeroa(s_record);
+    s_itemPack = itemPack;
     Spawns(NULL);
     Port_LevelMakerWorld();
     if (Port_LevelMakerOn() && Port_OwnWorldNow() >= 0) {   /* what a drive in the maker can need */
-        for (i = 0; i < NUM_ITEMS; i++) {
+        for (i = 0; i < s_numItems; i++) {
             if (s_items[i].use & FOR_CHALLENGE) {
                 Record(itemPack, s_items[i].pack);
             }
@@ -1353,8 +1428,8 @@ void Port_OwnLevelWorld(const char *itemPack) {
             Record(itemPack, s_items[l->item[i].item].pack);
             continue;
         }
-        for (k = 0; k < 12; k++) {
-            if (!Port_BattleItemsIsOff((u32)k)) {
+        for (k = 0; k < OWN + Port_GadgetCount(); k = k == 11 ? OWN : k + 1) {
+            if (!WeaponOff((u32)k)) {
                 Record(itemPack, (u32)k);
             }
         }
@@ -1364,14 +1439,14 @@ void Port_OwnLevelWorld(const char *itemPack) {
 
 /* A pickup's kind now: a weapon at random among those the battle's menu leaves on. */
 static ItemRecord *Pick(const OwnPoint *p) {
-    u32 pack = s_items[p->item].pack, on[12];
+    u32 pack = s_items[p->item].pack, on[12 + OWN_GADGETS];
     int k, n = 0;
 
     if (pack != ANY) {
-        return pack < 12 && Port_BattleItemsIsOff(pack) ? NULL : s_record[pack];
+        return WeaponOff(pack) ? NULL : s_record[pack];
     }
-    for (k = 0; k < 12; k++) {
-        if (s_record[k] != NULL && !Port_BattleItemsIsOff((u32)k)) {
+    for (k = 0; k < OWN + Port_GadgetCount(); k = k == 11 ? OWN : k + 1) {
+        if (s_record[k] != NULL && !WeaponOff((u32)k)) {
             on[n++] = (u32)k;
         }
     }
@@ -1391,6 +1466,7 @@ static void LetGo(struct Spawn *h) {
 void Port_OwnLevelRestart(void) {
     int i;
 
+    Port_MedalsRestart();
     for (i = 0; i < OWN_MAX_ITEMS; i++) {
         if (s_spawn[i].of >= 0) {
             LetGo(&s_spawn[i]);
@@ -1726,6 +1802,9 @@ void Port_OwnLevelHeartbeat(void) {
     CarA *car;
 
     Port_LevelMakerHeartbeat();
+    Port_MedalsHeartbeat();             /* a level made in the editor (Port_Medals.c, Port_Rivals.c) */
+    Port_RivalsHeartbeat();
+    Port_RouteRecord();
     if (s_run.level == NULL || (car = Port_OwnPlayersCar()) == NULL) {
         return;
     }
@@ -1832,67 +1911,31 @@ static int Within(const OwnLevel *l, f32 x, f32 z) {
     return in;
 }
 
-/* The nearest point of the edge to x, z: how far. */
-static f32 Nearest(const OwnLevel *l, f32 x, f32 z, f32 *nx, f32 *nz) {
-    f32 best = 1e18f;
-    int i, j;
+static PortWall EdgeOf(const OwnLevel *l) {
+    PortWall w;
 
-    for (i = 0, j = l->numPosts - 1; i < l->numPosts; j = i++) {
-        const f32 *a = l->post[j].pos, *b = l->post[i].pos;
-        f32 dx = b[0] - a[0], dz = b[2] - a[2], n = dx * dx + dz * dz;
-        f32 t = n > 0.0f ? SDL_clamp(((x - a[0]) * dx + (z - a[2]) * dz) / n, 0.0f, 1.0f) : 0.0f;
-        f32 px = a[0] + dx * t, pz = a[2] + dz * t, d = (x - px) * (x - px) + (z - pz) * (z - pz);
-
-        if (d < best) {
-            best = d;
-            *nx = px;
-            *nz = pz;
-        }
-    }
-    return SDL_sqrtf(best);
+    SDL_zero(w);
+    w.post = l->post[0].pos;
+    w.stride = (int)(sizeof(l->post[0]) / sizeof(f32));
+    w.n = l->numPosts;
+    w.ring = w.hold = l->numPosts >= 3;
+    w.show = 1;
+    w.colour = 0xFF7A1800;
+    return w;
 }
 
 void Port_OwnLevelFence(void) {
-    extern u8 g_carAVTable[];
     const OwnLevel *l = s_run.level;
-    CarA *mine;
-    Thing *t;
+    PortWall w;
 
+    Port_WallsHold();                   /* a level's own, whichever it is (Port_Walls.c) */
     if (l == NULL || l->kind != OWN_ARENA || l->numPosts < 3) {
         return;
     }
-    mine = Port_OwnPlayersCar();
+    w = EdgeOf(l);
     s_run.flash -= s_run.flash > 0 ? SDL_min(s_run.flash, g_iDeltaTimeMS) : 0;
-    for (t = GETP(g_thingManager_DARYL.activeList); t != NULL; t = GETP(t->next)) {
-        f32 px, pz, d, nx, nz, len, out;
-        int in;
-
-        if ((u8 *)GETP(t->vtable) != g_carAVTable) {
-            continue;
-        }
-        in = Within(l, t->pos.x, t->pos.z);
-        d = Nearest(l, t->pos.x, t->pos.z, &px, &pz);
-        if (in && d >= WALL) {
-            continue;
-        }
-        nx = in ? t->pos.x - px : px - t->pos.x;    /* inwards */
-        nz = in ? t->pos.z - pz : pz - t->pos.z;
-        len = SDL_sqrtf(nx * nx + nz * nz);
-        if (len < 0.001f) {
-            continue;
-        }
-        nx /= len;
-        nz /= len;
-        t->pos.x = px + nx * WALL;
-        t->pos.z = pz + nz * WALL;
-        out = t->vel.x * nx + t->vel.z * nz;
-        if (out < 0.0f) {                           /* it bounces off, and keeps going along the wall */
-            t->vel.x -= nx * out * 1.35f;
-            t->vel.z -= nz * out * 1.35f;
-            if (t == (mine != NULL ? &mine->base : NULL)) {
-                s_run.flash = 400;
-            }
-        }
+    if (Port_WallHold(&w, Port_OwnPlayersCar())) {
+        s_run.flash = 400;
     }
 }
 
@@ -1909,7 +1952,7 @@ _Static_assert(sizeof(Tri) == 0x70, "the lit triangle's size");
 
 static struct {
     Tri *at;
-    int n;
+    int n, most;
 } s_draw;
 
 static void Triangle(const f32 *a, const f32 *b, const f32 *c, u32 ca, u32 cb, u32 cc) {
@@ -1917,7 +1960,7 @@ static void Triangle(const f32 *a, const f32 *b, const f32 *c, u32 ca, u32 cb, u
     const u32 col[3] = { ca, cb, cc };
     int i;
 
-    if (s_draw.at == NULL || s_draw.n >= 900) {
+    if (s_draw.at == NULL || s_draw.n >= s_draw.most) {
         return;
     }
     t += s_draw.n++;
@@ -1977,46 +2020,31 @@ static void Arrow(const OwnPoint *p, u32 colour) {
     Triangle(tip, a, b, colour | 0xE0, colour | 0x60, colour | 0x60);
 }
 
-static void Edge(const OwnLevel *l, const f32 *eye, int closed, u32 most) {
-    int i, j;
-
-    for (i = closed ? 0 : 1, j = closed ? l->numPosts - 1 : 0; i < l->numPosts; j = i++) {
-        const f32 *a = l->post[j].pos, *b = l->post[i].pos;
-        f32 len = SDL_sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[2] - a[2]) * (b[2] - a[2]));
-        int k, n = SDL_clamp((int)(len / 40.0f), 1, 24);
-        f32 p[3], q[3] = { a[0], a[1] - 6.0f, a[2] };
-
-        for (k = 1; k <= n; k++) {              /* pieces, brighter near the car */
-            f32 t = (f32)k / (f32)n, dx, dz, near;
-            int m;
-
-            for (m = 0; m < 3; m++) {
-                p[m] = a[m] + (b[m] - a[m]) * t - (m == 1 ? 6.0f : 0.0f);
-            }
-            dx = (p[0] + q[0]) * 0.5f - eye[0];
-            dz = (p[2] + q[2]) * 0.5f - eye[2];
-            near = SDL_clamp(1.0f - SDL_sqrtf(dx * dx + dz * dz) / 420.0f, 0.18f, 1.0f);
-            Sheet(q, p, 17.0f, 0xFF7A1800, (u32)((f32)most * near));
-            SDL_memcpy(q, p, sizeof(q));
-        }
-    }
+void Port_OwnSheet(const f32 *a, const f32 *b, f32 height, u32 colour, u32 alpha) {
+    Sheet(a, b, height, colour, alpha);
 }
 
 void Port_OwnLevelRender(void) {
     const OwnLevel *l = s_run.level, *made = Port_LevelMakerLevel();
-    CarA *car;
+    CarA *car = Port_OwnPlayersCar();
+    const Camera *cam = car == NULL ? CameraManager_GetCameraByIndex(0) : NULL;     /* (the editor's 3D view has no car) */
+    const Vector4 *at = car != NULL ? &car->base.pos : cam != NULL ? &cam->pos : NULL;
     f32 eye[3], pulse;
     int i;
 
-    if ((l == NULL && made == NULL) || (car = Port_OwnPlayersCar()) == NULL) {
+    if ((l == NULL && made == NULL && !Port_WallsAny()) || at == NULL) {
         return;
     }
-    eye[0] = car->base.pos.x;
-    eye[1] = car->base.pos.y;
-    eye[2] = car->base.pos.z;
+    if (car == NULL) {
+        l = made = NULL;
+    }
+    eye[0] = at->x;
+    eye[1] = at->y;
+    eye[2] = at->z;
     pulse = 0.75f + 0.25f * SDL_sinf((f32)(SDL_GetTicks() % 1200) / 1200.0f * 2.0f * SDL_PI_F);
     s_draw.at = Gfx_Begin_GroupTriShaded(0xFFFF, 7, 0);
     s_draw.n = 0;
+    s_draw.most = SDL_min(Gfx_PortRoomForTris() - 200, 1200);   /* (the frame's list is all windows', and the tracers' too) */
     if (l != NULL && l->kind == OWN_CHALLENGE && s_run.state != OVER) {
         for (i = 0; i < l->numGates; i++) {
             int next = l->anyOrder || i == s_run.next, last = !l->anyOrder && i == l->numGates - 1;
@@ -2029,8 +2057,11 @@ void Port_OwnLevelRender(void) {
             Beam(l->gate[i].pos, next ? 2.5f : 1.0f, next ? 240.0f : 90.0f, colour, next ? 170 : 60);
         }
     } else if (l != NULL && l->kind == OWN_ARENA && l->numPosts >= 3) {
-        Edge(l, eye, 1, s_run.flash > 0 ? 220 : 110);
+        PortWall w = EdgeOf(l);
+
+        Port_WallDraw(&w, eye, s_run.flash > 0 ? 0.86f : 0.43f);
     }
+    Port_WallsDraw(eye, car == NULL);
     if (made != NULL && !s_run.trying) {
         if (made->kind == OWN_CHALLENGE && made->hasStart) {
             Ring(made->start.pos, 9.0f, 7.0f, 0x40FF6000, 180, 16);
@@ -2060,7 +2091,11 @@ void Port_OwnLevelRender(void) {
         for (i = 0; i < made->numPosts; i++) {
             Beam(made->post[i].pos, 2.0f, 70.0f, 0xFF7A1800, 200);
         }
-        Edge(made, eye, made->numPosts >= 3, 150);
+        if (made->numPosts >= 2) {
+            PortWall w = EdgeOf(made);
+
+            Port_WallDraw(&w, eye, 0.59f);
+        }
         for (i = 0; i < made->numLinks; i++) {      /* the opponents' ways, near the car */
             const f32 *a = made->way[made->link[i][0]], *b = made->way[made->link[i][1]];
 
@@ -2080,6 +2115,7 @@ void Port_OwnLevelRender(void) {
 void Port_OwnLevelsNew(void) {
     int i;
 
+    Port_MedalsNew();
     for (i = 0; i < s_num; i++) {
         s_levels[i]->best = 0;
         s_levels[i]->medalWon = 0;
@@ -2127,6 +2163,7 @@ void Port_OwnLevelsLoaded(const char *save) {
         s_levels[i]->best = SDL_max(ms, 0);
         s_levels[i]->medalWon = ms > 0 ? MedalFor(s_levels[i], ms) : 0;
     }
+    Port_MedalsRead(of);
     Json_Free(doc);
     SDL_free(path);
     Refresh();
@@ -2141,6 +2178,7 @@ void Port_OwnLevelsSaved(const char *save) {
     for (i = 0; i < s_num; i++) {
         any |= s_levels[i]->best > 0;
     }
+    any |= Port_MedalsAny();
     doc = ReadRecords(path, any);
     if (path == NULL || (doc == NULL && !any) || (doc == NULL && (doc = Json_NewObject()) == NULL) ||
         (of = Json_ObjectMember(doc, "saves")) == NULL || (of = Json_ObjectMember(of, save)) == NULL) {
@@ -2158,6 +2196,7 @@ void Port_OwnLevelsSaved(const char *save) {
             }
         }
     }
+    Port_MedalsWrite(of);
     Jw_Init(&w);
     Jw_BeginObject(&w, NULL, 0);
     Jw_Comment(&w, "Best times on the port's own challenges, by the save's name (src/game/Port_OwnLevels.c).");
@@ -2175,6 +2214,7 @@ void Port_OwnLevelsSaved(const char *save) {
 void Port_OwnLevelsStash(int restore) {
     int i;
 
+    Port_MedalsStash(restore);
     for (i = 0; i < s_num; i++) {
         OwnLevel *l = s_levels[i];
 

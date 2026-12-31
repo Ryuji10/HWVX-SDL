@@ -11,6 +11,8 @@
  *    texture (paint: 0x10) a clear coat;
  *  - the damaged versions of the parts that break off are left out;
  *  - only the nearest level of detail is written.
+ * A model from here, changed in Blender, can be a car of a mod's (Port_CarModel.c reads the same names).
+ *
  * The game's axes are glTF's (y up, z the way the car faces) and so is its
  * unit; pictures are written top row first, so v is turned over.
  *
@@ -356,7 +358,7 @@ static int MaterialOf(Glb *g, const GeometryGroup *grp) {
         m.kind &= ~(u32)GROUP_ENV_ONLY;         /* RenderGroup's order */
     }
     m.tex = m.kind & GROUP_ENV_ONLY ? 0xFFFF : grp->texture;
-    if (m.kind & GROUP_ENV_ONLY) {
+    if (m.kind & (GROUP_ENV_ONLY | GROUP_ENV_OVER)) {
         m.color = grp->color;
     }
     for (i = 0; i < g->numMaterials; i++) {
@@ -383,7 +385,11 @@ static int MaterialOf(Glb *g, const GeometryGroup *grp) {
     if (image >= 0) {
         Text(&g->materials, ",\"baseColorTexture\":{\"index\":%d}", image);
     }
-    Text(&g->materials, "}%s%s}", m.alpha ? ",\"alphaMode\":\"BLEND\"" : "",
+    Text(&g->materials, "}");
+    if (m.kind & GROUP_ENV_OVER) {      /* its reflection's colour and how much of it, as a mod's car reads them (Port_CarModel.c) */
+        Text(&g->materials, ",\"extras\":{\"shine\":\"%02X%02X%02X%02X\"}", grp->color.r, grp->color.g, grp->color.b, grp->color.a);
+    }
+    Text(&g->materials, "%s%s}", m.alpha ? ",\"alphaMode\":\"BLEND\"" : "",
          m.kind & GROUP_ENV_OVER ? ",\"extensions\":{\"KHR_materials_clearcoat\":{\"clearcoatFactor\":1,"
                                    "\"clearcoatRoughnessFactor\":0.05}}" : "");
     g->material[g->numMaterials] = m;
@@ -852,7 +858,28 @@ static const char s_help[] =
     "\r\n"
     "In any 3D program: open or import the .glb (Blender: File > Import > glTF 2.0). Save a PNG 3 wide\r\n"
     "by 2 high (768 x 512) with a see-through background. cars.json says where each car's goes, inside\r\n"
-    "a texture pack's folder.\r\n";
+    "a texture pack's folder.\r\n"
+    "\r\n"
+    "\r\n"
+    "A CAR OF YOUR OWN\r\n"
+    "\r\n"
+    "Drop a .glb on the HWVX Editor and it is a new car, which drives like the one you pick. Start from\r\n"
+    "one of these or from a model you made: facing -Y, Z up, any size (Blender: File > Export > glTF 2.0,\r\n"
+    "Include > Custom Properties on). The game's cars have 2,400 to 4,800 triangles, wheels and all.\r\n"
+    "\r\n"
+    "What an object is, its name says:\r\n"
+    "- Wheel front left, Wheel front right, Wheel rear left, Wheel rear right. A model without wheels gets\r\n"
+    "  the other car's.\r\n"
+    "- Front left, Front left damaged (and right, and rear): a corner, whole and as it looks once it is\r\n"
+    "  broken.\r\n"
+    "- Headlight, Taillight, Exhaust, Gadget: empties where the lamps shine, the nitro's flames come out\r\n"
+    "  and a gadget sits.\r\n"
+    "- Anything else is the body.\r\n"
+    "\r\n"
+    "What a material is, its name says too: Paint (its picture, with the shine over it), Glass (darker and\r\n"
+    "more of a mirror), Chrome (all shine, in the material's color). Anything else is its picture alone.\r\n"
+    "Paint and Glass can have a custom property named shine, such as 59595928: the shine's color and how\r\n"
+    "much of it.\r\n";
 
 static int Save(const char *dir, const char *name, const void *data, size_t size) {
     char *path = NULL;

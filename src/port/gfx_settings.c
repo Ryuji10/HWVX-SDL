@@ -331,6 +331,18 @@ static int Port_ReflectSaved(void) {
     return g_port.reflections >= 0 && g_port.reflections < PORT_REFLECT_COUNT ? g_port.reflections : PORT_REFLECT_OFF;
 }
 
+/* Cars' lamps and glows where it is dark (game/Port_Lights.c); HWVX_LIGHTS=0/1 overrides. */
+int Port_LightsSetting(void) {
+    static int env = -2;
+
+    if (env == -2) {
+        const char *e = SDL_getenv("HWVX_LIGHTS");
+
+        env = e == NULL || *e == '\0' ? -1 : *e == '1';
+    }
+    return env >= 0 ? env : !g_port.lightsOff;
+}
+
 int Port_ReflectSetting(void) {
     static int env = -2;
 
@@ -598,6 +610,8 @@ void Port_GfxLoadConfig(int haveSize, int haveFullscreen, int haveVSync, int hav
             g_port.texSharp = 1;
         } else if (SDL_strcmp(line, "texsharp=off") == 0) {
             g_port.texSharp = 0;
+        } else if (SDL_strncmp(line, "lights=", 7) == 0) {
+            g_port.lightsOff = SDL_strcmp(line + 7, "off") == 0;
         } else if (SDL_strncmp(line, "reflections=", 12) == 0) {
             bar = ReflectByName(line + 12);
             g_port.reflections = bar >= 0 ? bar : PORT_REFLECT_OFF;
@@ -703,7 +717,7 @@ static void SaveConfig(int w, int h, int full) {
                      "aniso=%d\ntexsharp=%s\nfpshud=%s\npctextures=%s\n"
                      "mainmenu=%s\nsplitlod=%s\nmovies=%s\nmousesteer=%s\norbitcam=%s\nsubsteps=%s\nfallfix=%s\n"
                      "drawdist=%s\nstereo=%s\nrenderer=%s\n"
-                     "resscale=%s\nresfilter=%s\nprompts=%s\ntexturepack=%s\nreflections=%s\ndiscord=%s\ncollectedit=%s\nlevelmaker=%s\nenginesounds=%s\n",
+                     "resscale=%s\nresfilter=%s\nprompts=%s\ntexturepack=%s\nlights=%s\nreflections=%s\ndiscord=%s\ncollectedit=%s\nlevelmaker=%s\nenginesounds=%s\n",
                      full, g_port.vsync, g_port.maxFps, g_port.gamma, g_port.fov,
                      g_port.aniso, g_port.texSharp ? "on" : "off", g_port.fpsHud ? "on" : "off",
                      g_port.pcTexturesPC ? "pc" : "gc", g_port.originalMainMenu ? "original" : "port",
@@ -718,7 +732,7 @@ static void SaveConfig(int w, int h, int full) {
                      g_portResScaleNames[g_port.resScale >= 0 && g_port.resScale < PORT_RESSCALE_COUNT
                                              ? g_port.resScale : PORT_RESSCALE_DEFAULT],
                      g_port.resNearest ? "nearest" : "linear",
-                     Port_PromptsName(g_port.prompts), g_port.texPack,
+                     Port_PromptsName(g_port.prompts), g_port.texPack, g_port.lightsOff ? "off" : "on",
                      s_reflectNames[Port_ReflectSaved()], g_port.discord ? "on" : "off", g_port.collectEdit ? "on" : "off",
                      g_port.levelMaker ? "on" : "off",
                      g_port.engineSounds ? "new" : "original");
@@ -836,6 +850,7 @@ u32 Port_GfxGet(s32 id) {
     case PORT_CODEVAR_FPSHUD: return g_port.fpsHud != 0;
     case PORT_CODEVAR_TEXPACK: return (u32)Port_TexPacksChosen();
     case PORT_CODEVAR_REFLECT: return (u32)g_port.reflections;
+    case PORT_CODEVAR_LIGHTS: return !g_port.lightsOff;
     }
     return 0;
 }
@@ -881,6 +896,9 @@ void Port_GfxSet(s32 id, u32 value) {
     case PORT_CODEVAR_REFLECT:
         g_port.reflections = value < PORT_REFLECT_COUNT ? (int)value : PORT_REFLECT_OFF;
         break;
+    case PORT_CODEVAR_LIGHTS:
+        g_port.lightsOff = value == 0;
+        break;
     }
 }
 
@@ -890,6 +908,7 @@ u32 Port_GfxOptionCount(s32 id) {
     case PORT_CODEVAR_DISPLAY: return PORT_DISPLAY_COUNT;
     case PORT_CODEVAR_VSYNC:
     case PORT_CODEVAR_TEXSHARP:
+    case PORT_CODEVAR_LIGHTS:
     case PORT_CODEVAR_FPSHUD: return 2;
     case PORT_CODEVAR_MAXFPS: return NUM_FPS;
     case PORT_CODEVAR_ANISO: return NUM_ANISO;
@@ -909,6 +928,7 @@ const char *Port_GfxOptionName(s32 id, u32 i) {
     switch (id) {
     case PORT_CODEVAR_DISPLAY: return i < PORT_DISPLAY_COUNT ? displayNames[i] : "";
     case PORT_CODEVAR_VSYNC:
+    case PORT_CODEVAR_LIGHTS:
     case PORT_CODEVAR_FPSHUD: return i < 2 ? offOn[i] : "";
     case PORT_CODEVAR_TEXSHARP: return i < 2 ? sharpNames[i] : "";
     case PORT_CODEVAR_ANISO: return i < (u32)NUM_ANISO ? anisoNames[i] : "";

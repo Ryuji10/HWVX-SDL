@@ -40,6 +40,7 @@
 #include "Port_Collect.h"
 #include "Port_Content.h"
 #include "Port_Online.h"
+#include "Port_Shop.h"
 #include "jsonc.h"
 
 extern s32 g_iDeltaTimeMS;
@@ -318,13 +319,19 @@ static int Cheated(void) {
 
 unsigned Port_CollectGeneration(void) {
     Load();
-    return s_generation * 2 + (s_numRules > 0 && Cheated());
+    return (s_generation + Port_ShopGeneration()) * 2 + Cheated();
 }
 
 int Port_CollectLocked(const char *skin, char *hint, size_t size) {
     int i, have, need;
 
     Load();
+    if (Port_ShopLocked(PORT_SHOP_SKIN, skin, &need)) {
+        if (hint != NULL) {
+            SDL_snprintf(hint, size, "%d gold gears in the shop", need);
+        }
+        return 1;
+    }
     for (i = 0; i < s_numRules; i++) {
         const Rule *r = &s_rules[i];
 

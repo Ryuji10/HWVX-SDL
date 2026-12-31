@@ -299,7 +299,11 @@ pub fn choose_program(prompt: &str) -> Choice {
 
 /// Any files, several at once, in the system's dialog (none: cancelled).
 pub fn choose_files() -> Result<Vec<PathBuf>, String> {
-    const PROMPT: &str = "Files to add to the game";
+    choose_files_for("Files to add to the game")
+}
+
+/// The same, with another title.
+pub fn choose_files_for(prompt: &str) -> Result<Vec<PathBuf>, String> {
     let r = if cfg!(target_os = "macos") {
         run(std::process::Command::new("osascript").args([
             "-e",
@@ -316,18 +320,18 @@ pub fn choose_files() -> Result<Vec<PathBuf>, String> {
             "return out",
             "-e",
             "end run",
-            PROMPT,
+            prompt,
         ]))
     } else if cfg!(windows) {
-        run(xdlrs::command("powershell").env("HWVX_PROMPT", PROMPT).args([
+        run(xdlrs::command("powershell").env("HWVX_PROMPT", prompt).args([
             "-NoProfile",
             "-Command",
-            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = $env:HWVX_PROMPT; $d.Multiselect = $true; $d.Filter = 'What the game takes|*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.wav;*.ogg;*.mp3;*.flac;*.json;*.jsonc;*.xmod|All files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { $d.FileNames }",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = $env:HWVX_PROMPT; $d.Multiselect = $true; $d.Filter = 'What the game takes|*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.wav;*.ogg;*.mp3;*.flac;*.json;*.jsonc;*.glb;*.xmod|All files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { $d.FileNames }",
         ]))
     } else if on_path("zenity") {
-        run(std::process::Command::new("zenity").args(["--file-selection", "--multiple", "--separator=\n", &format!("--title={PROMPT}")]))
+        run(std::process::Command::new("zenity").args(["--file-selection", "--multiple", "--separator=\n", &format!("--title={prompt}")]))
     } else if on_path("kdialog") {
-        run(std::process::Command::new("kdialog").args(["--title", PROMPT, "--getopenfilename", ".", "--multiple", "--separate-output"]))
+        run(std::process::Command::new("kdialog").args(["--title", prompt, "--getopenfilename", ".", "--multiple", "--separate-output"]))
     } else {
         Err(NO_DIALOG.into())
     };

@@ -1,3 +1,4 @@
+#include "Port_Sky.h"
 #include "common.h"
 #include "Gfx.h"
 s32 Port_DrawDistFog(f32 *start, f32 *end);   /* port: Port_DrawDist.c */
@@ -735,6 +736,8 @@ void Render_EndScene(void) {
             DrawAlphaTable();
         }
         Render_DrawNewBBSprites();
+        Port_LightsGlow();      /* port (Port_Lights.c, Port_Weather.c) */
+        Port_WeatherDraw();
     } else {
         for (v = 1; v < 5; v++) {
             if (g_CurrentViews & (1 << v)) {
@@ -744,6 +747,8 @@ void Render_EndScene(void) {
                     DrawAlphaTable();
                 }
                 Render_DrawNewBBSprites();
+                Port_LightsGlow();
+                Port_WeatherDraw();
             }
         }
     }
@@ -945,6 +950,19 @@ void Port_RenderGroupFog(s32 backdrop) {
     if (backdrop) {
         GXSetFog(m_fogType, m_fogRange1, m_fogRange2, 1.0f, 15000.0f, m_fogColor);
     } else if (Port_DrawDistFog(&start, &end)) {
+        GXSetFog(m_fogType, start, end, 1.0f, 15000.0f, m_fogColor);
+    } else {
+        GXSetFog(0, 1.0f, 10.0f, 1.0f, 10.0f, m_fogColor);
+    }
+}
+
+/* port: what is see-through is drawn without fog (Render_StateAlphaBlendEnable). In a level's own time or weather
+ * the fog may be near and thick, and the sea or a window in it has to go with the rest. */
+void Port_RenderBlendFog(s32 on) {
+    f32 start = m_fogRange1;
+    f32 end = m_fogRange2;
+
+    if (on && Port_DrawDistFog(&start, &end)) {
         GXSetFog(m_fogType, start, end, 1.0f, 15000.0f, m_fogColor);
     } else {
         GXSetFog(0, 1.0f, 10.0f, 1.0f, 10.0f, m_fogColor);

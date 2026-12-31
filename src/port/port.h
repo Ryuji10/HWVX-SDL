@@ -210,11 +210,16 @@ struct SDL_IOStream *Port_OpenShared(const char *path, int write, int *busy);
 int Port_TruncateIO(struct SDL_IOStream *io);
 /* runlog.c: the record of this run in the player's folder (hwvx.log, the run before, and
  * hwvx-crashes.log: an entry per run that ended badly), and the crash handlers that write it.
- * Port_RunLogFrame: once a frame (a line a minute with the memory in use). Port_RunLogNote:
+ * Port_RunLogFrame: once a frame (a line a minute with the memory in use, one every 20 s with
+ * the frame rate). Port_RunLogNote:
  * an entry for an end that isn't a crash; Port_RunLogFatal: Port_Fatal's, with the stack. */
 void Port_RunLogOpen(const char *version, int argc, char **argv);
 void Port_RunLogClose(void);
 void Port_RunLogFrame(void);
+/* Time spent waiting, for the log's "speed" lines: for the graphics card to take a picture, and
+ * for the next frame's time to come (the frame was done early). */
+void Port_RunLogWaited(uint64_t ns);
+void Port_RunLogSpare(uint64_t ns);
 void Port_RunLogNote(const char *fmt, ...) PORT_PRINTF(1, 2);
 void Port_RunLogFatal(const char *message);
 /* What the graphics card says this program uses of what Windows allows it (Direct3D's
@@ -293,6 +298,23 @@ void Port_TexturesWiden(void);
 /* Past those, the skins' pictures on the vehicle select (game/Port_Skins.c): texture objects only. */
 #define PORT_ICON_TEXTURES 80
 #define PORT_ICON_FIRST (PORT_MAX_TEXTURES + PORT_PROMPT_TEXTURES + PORT_MOD_IMAGE_TEXTURES + PORT_REFLECT_TEXTURES)
+#define PORT_SKY_TEXTURE (PORT_ICON_FIRST + PORT_ICON_TEXTURES)  /* the sky of a level's time of day (Port_Daylight.c), */
+#define PORT_SKY_TEXTURES 8             /* and the small pictures of its weather and lights (Port_Sky.h) */
+/* Past those, the pictures in the menus of what a car can wear, then what rims and toppers are drawn with
+ * (game/Port_Wear.c): texture objects only. */
+#define PORT_WEAR_ICONS 96
+#define PORT_WEAR_SURFACES 128
+#define PORT_WEAR_TEXTURE (PORT_SKY_TEXTURE + PORT_SKY_TEXTURES)
+/* And the shop's own picture, a gear (game/Port_ShopScreen.c). */
+#define PORT_SHOP_TEXTURE (PORT_WEAR_TEXTURE + PORT_WEAR_ICONS + PORT_WEAR_SURFACES)
+/* And the nitro's looks: textures of the game in other colours, and pictures instead (game/Port_Nitro.c). */
+#define PORT_NITRO_TEXTURES 96
+#define PORT_NITRO_TEXTURE (PORT_SHOP_TEXTURE + 1)
+/* And the pictures on a level's own scenery (game/Port_Pieces.c). */
+#define PORT_PIECE_TEXTURES 256
+#define PORT_PIECE_TEXTURE (PORT_NITRO_TEXTURE + PORT_NITRO_TEXTURES)
+/* All of m_gxTexObjArray. */
+#define PORT_ALL_TEXTURES (PORT_PIECE_TEXTURE + PORT_PIECE_TEXTURES)
 /* The PC release's texture formats (pack header u16 0) as Texture.format
  * (Render_Texture_.c) once Port_Data.c has read them: PORT_TEX_PC | format,
  * clear of the GameCube's 0-4. gx_tex.c decodes them as port-only GX formats,
@@ -443,6 +465,10 @@ void Port_AXVoiceEngine(void *axVoice, int engine, u32 rate);
 int Port_CollectEditing(void);
 /* A PNG file as it is, at most max a side: RGBA8, top row first (SDL_free it), or NULL. */
 u8 *Port_PictureRead(const char *path, int max, int *w, int *h);
+/* A PNG or JPEG picture of any size, from a file (path) or from memory (data): RGBA, top row first, SDL_free it.
+ * Info: only its size; 0: not one. */
+u8 *Port_PictureDecode(const char *path, const u8 *data, size_t size, int *w, int *h);
+int Port_PictureInfo(const char *path, const u8 *data, size_t size, int *w, int *h);
 u8 *Port_PictureToGX(const u8 *rgba, int w, int h);
 /* port.c: a repeatable run (HWVX_DETERMINISTIC, HWVX_SEED, HWVX_FIXEDSTEP):
  * the random seed to use (fallback when none is set), and the fixed frame
@@ -480,7 +506,8 @@ void Port_InvalidateDisplayLists(const void *p, u32 size);
 #define PORT_CODEVAR_FPSHUD 0x1008      /* 0 off, 1 on: the frame rate strip (hud.c) */
 #define PORT_CODEVAR_TEXPACK 0x1009     /* 0 off, else a texture pack (game/Port_TexPack.c) */
 #define PORT_CODEVAR_REFLECT 0x100A     /* PORT_REFLECT_*: live car reflections (game/Port_Reflect.c) */
-#define PORT_IS_CODEVAR(id) ((id) >= PORT_CODEVAR_RESOLUTION && (id) <= PORT_CODEVAR_REFLECT)
+#define PORT_CODEVAR_LIGHTS 0x100B      /* 0 off, 1 on: cars' lamps, and glows where it is dark (game/Port_Lights.c) */
+#define PORT_IS_CODEVAR(id) ((id) >= PORT_CODEVAR_RESOLUTION && (id) <= PORT_CODEVAR_LIGHTS)
 /* Options' "Handling" row (Port_Menu.c): 0 the cars' own, 1 the PC's third mode
  * (GeneralGameSettings audio.handling 2; in the save, unlike the above). */
 #define PORT_CODEVAR_HANDLING 0x1010

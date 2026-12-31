@@ -241,7 +241,7 @@ u32 Port_KeyboardKeys(void) {
  * Either form takes an optional hold length: btn*N holds for N frames.
  * Buttons: a b x y start z l r up down left right; main stick: sup sdown
  * sleft sright; right stick: cup cdown cleft cright, rclick pressed in; lb rb the shoulder buttons. A button name ending in 2-4 presses it on that port instead
- * (a2: A on port 2); the ports named count as connected from the start. Each
+ * (a2: A on port 2); several at once with + between them (a+b*200), the port's number after the last; the ports named count as connected from the start. Each
  * press is logged with its frame. */
 static int s_autoStickX, s_autoStickY, s_autoSubX, s_autoSubY, s_autoClick;
 static int s_autoPort;            /* the port the held button is on, 0-3 */
@@ -273,7 +273,7 @@ static u16 AutoInput(void) {
     };
     static const char *next;      /* next entry to run */
     static u32 pressEnd, lastReads, lastFrame, quiet;
-    static char held[16];
+    static char held[32];
     static int started;
     u16 bits = 0;
     int i;
@@ -293,10 +293,10 @@ static u16 AutoInput(void) {
         }
     }
     if (held[0] == 0 && next != NULL && *next) {
-        char name[16];
+        char name[32];
         unsigned frame = 0;
         int n = 0, rel = *next == '+';
-        if (SDL_sscanf(next + rel, "%u:%15[a-z0-9]%n", &frame, name, &n) != 2) {
+        if (SDL_sscanf(next + rel, "%u:%31[a-z0-9+]%n", &frame, name, &n) != 2) {
             Port_Log("HWVX_AUTOINPUT: can't parse \"%s\"", next);
             next = NULL;
         } else if (rel ? (s_frame >= pressEnd && quiet >= frame) : s_frame >= frame) {
@@ -320,22 +320,28 @@ static u16 AutoInput(void) {
         }
     }
     if (held[0] != 0) {
-        for (i = 0; i < (int)SDL_arraysize(names); i++) {
-            if (SDL_strcmp(held, names[i].name) == 0) {
-                bits |= names[i].bit;
+        char all[32], *save = NULL, *b;
+
+        SDL_strlcpy(all, held, sizeof(all));
+        for (b = SDL_strtok_r(all, "+", &save); b != NULL; b = SDL_strtok_r(NULL, "+", &save)) {
+            for (i = 0; i < (int)SDL_arraysize(names); i++) {
+                if (SDL_strcmp(b, names[i].name) == 0) {
+                    bits |= names[i].bit;
+                }
             }
+            /* main stick, as the keyboard sets it */
+            if (SDL_strcmp(b, "sup") == 0) s_autoStickY = 100;
+            if (SDL_strcmp(b, "sdown") == 0) s_autoStickY = -100;
+            if (SDL_strcmp(b, "sleft") == 0) s_autoStickX = -100;
+            if (SDL_strcmp(b, "sright") == 0) s_autoStickX = 100;
+            if (SDL_strcmp(b, "cup") == 0) s_autoSubY = 100;
+            if (SDL_strcmp(b, "cdown") == 0) s_autoSubY = -100;
+            if (SDL_strcmp(b, "cleft") == 0) s_autoSubX = -100;
+            if (SDL_strcmp(b, "cright") == 0) s_autoSubX = 100;
+            if (SDL_strcmp(b, "rclick") == 0) s_autoClick = 1;
+            if (SDL_strcmp(b, "rb") == 0) s_autoPage = 1;
+            if (SDL_strcmp(b, "lb") == 0) s_autoPage = -1;
         }
-        /* main stick, as the keyboard sets it */
-        if (SDL_strcmp(held, "sup") == 0) s_autoStickY = 100;
-        if (SDL_strcmp(held, "sdown") == 0) s_autoStickY = -100;
-        if (SDL_strcmp(held, "sleft") == 0) s_autoStickX = -100;
-        if (SDL_strcmp(held, "sright") == 0) s_autoStickX = 100;
-        if (SDL_strcmp(held, "cup") == 0) s_autoSubY = 100;
-        if (SDL_strcmp(held, "cdown") == 0) s_autoSubY = -100;
-        if (SDL_strcmp(held, "cleft") == 0) s_autoSubX = -100;
-        if (SDL_strcmp(held, "cright") == 0) s_autoSubX = 100;
-        s_autoClick = SDL_strcmp(held, "rclick") == 0;
-        s_autoPage = SDL_strcmp(held, "rb") == 0 ? 1 : SDL_strcmp(held, "lb") == 0 ? -1 : 0;
         if (s_frame + 1 >= pressEnd) {
             held[0] = 0;
             quiet = 0;   /* count quiet frames from the release */

@@ -1,6 +1,7 @@
 #include "common.h"
 #include "Gfx.h"
-
+#include "gx_render.h"
+#include <SDL3/SDL.h>
 
 typedef struct FontChar {
     f32 s0;                     /* 0x00 glyph texrect: s0,t0 top-left */
@@ -235,6 +236,98 @@ u32 Gfx_FontManager_AddFont(u16 texture, u32 caseMode, f32 width, f32 height, f3
         g_fontManager.numFonts++;
     }
     return slot;
+}
+
+/* port: ---- a line of text of the port's own ----
+ * The game's fonts have every letter as wide as the next, for its counters; read as a sentence that is hard work. So
+ * each letter's own width is taken from the font's picture, and they are set side by side. */
+extern GXTexObj m_gxTexObjArray[];
+int GX_PortDecodeTexObj(const GXTexObj *obj, int level, u8 *rgba);      /* gx_tex.c */
+
+static struct {
+    u32 image;
+    s32 id;
+    u8 from[128], to[128];                  /* the columns of its cell a letter has ink in; to 0: none */
+} s_ink;
+
+static s32 LettersOf(const Font *f, u8 c) {
+    return (f->caseMode == 1 || f->caseMode == 3) && c >= 'a' && c <= 'z' ? c - 0x20 : c;
+}
+
+static void MeasureInk(s32 id) {
+    const Font *f = &g_fontManager.fonts[id];
+    const GXTexObj *obj = &m_gxTexObjArray[f->texture];
+    GXPortTexInfo t;
+    u8 *px;
+    s32 i;
+
+    if (s_ink.id == id && s_ink.image == obj->dummy[0] && s_ink.image != 0) {
+        return;
+    }
+    SDL_zero(s_ink);
+    s_ink.id = id;
+    if (obj->dummy[0] == 0 || !GX_PortTexObjInfo(obj, &t) || t.w <= 0 || t.h <= 0 || t.w > 2048 || t.h > 2048 ||
+        (px = SDL_malloc((size_t)t.w * t.h * 4)) == NULL) {
+        return;
+    }
+    if (GX_PortDecodeTexObj(obj, 0, px)) {
+        s_ink.image = obj->dummy[0];
+        for (i = 0; i < f->numLetters; i++) {
+            u8 c = (u8)GETP(f->letters)[i];
+            const FontChar *l = &f->chars[c & 127];
+            s32 x0 = (s32)(l->s0 * t.w + 0.5f), y0 = (s32)(l->t1 * t.h + 0.5f), y1 = (s32)(l->t0 * t.h + 0.5f), wide = (s32)f->width, x, y;
+
+            for (x = 0; x < wide && x < 255 && c < 128; x++) {
+                for (y = SDL_max(y0, 0); y < y1 && y < t.h && x0 + x < t.w; y++) {
+                    const u8 *p = &px[(y * t.w + x0 + x) * 4];
+
+                    if (p[3] * SDL_max(p[0], SDL_max(p[1], p[2])) > 90 * 255) {
+                        s_ink.from[c] = s_ink.to[c] == 0 ? (u8)x : s_ink.from[c];
+                        s_ink.to[c] = (u8)(x + 1);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    SDL_free(px);
+}
+
+s32 Port_FontForText(void) {
+    s32 i, best = -1, points = 0;
+
+    for (i = 0; i < 16; i++) {
+        const Font *f = &g_fontManager.fonts[i];
+        /* capitals and small letters, then capitals only; of those the largest, and of those the last: the bold one */
+        s32 p = !f->inUse || f->caseMode > 1 ? 0 : (f->caseMode == 0 ? 1000 : 1) + (s32)f->height;
+
+        if (p > 0 && p >= points) {
+            points = p;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* Prints it `tall` high from x on, or only says how wide it is. */
+f32 Port_FontText(s32 id, const char *text, size_t len, f32 tall, f32 x, f32 y, int print) {
+    const Font *f = &g_fontManager.fonts[id];
+    f32 k = tall / SDL_max(f->height, 1.0f), scale[4] = { k, k, 1.0f, 1.0f }, at = x;
+    size_t i;
+
+    MeasureInk(id);
+    for (i = 0; i < len; i++) {
+        s32 c = LettersOf(f, (u8)text[i]);
+        char one[2] = { (char)c, 0 };
+        int known = c < 128 && s_ink.to[c] > 0;
+        f32 from = known ? s_ink.from[c] : 0.0f, wide = known ? s_ink.to[c] - s_ink.from[c] : f->width * 0.4f;
+
+        if (print && known) {
+            Gfx_FontManager_PrintScale(one, id, scale, 5, at - from * k, y, 0.0f);
+        }
+        at += (wide + f->height * 0.07f) * k;
+    }
+    return at - x;
 }
 
 void Gfx_FontManager_SetCharacterSpacing(s32 id, u8 c, f32 x, f32 y) {

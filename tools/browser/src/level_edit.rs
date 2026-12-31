@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sel {
     Settings,
+    /// its time of day, weather and lights (sky_ui.rs)
+    Sky,
     /// the level's own: kind (volumes, timers, variables, strings), name
     Own(String, String),
     Trigger(String),
@@ -42,20 +44,27 @@ type KeepJob = (PathBuf, Receiver<Result<Vec<i64>, String>>);
 const DRAG_STEP: Duration = Duration::from_millis(33);
 
 /// The base world's tables the editor lists, with their labels.
-pub const BASE_TABLES: [(&str, &str); 7] = [
+pub const BASE_TABLES: [(&str, &str); 8] = [
     ("tileCars", "Starts (tile cars)"),
     ("volumes", "Volumes"),
     ("items", "Items"),
     ("fxPoints", "Effect points"),
+    ("instances", "Scenery"),
     ("timers", "Timers"),
     ("variables", "Variables"),
     ("objectives", "Objectives"),
 ];
-const OWN_KINDS: [(&str, &str); 8] = [
+const OWN_KINDS: [(&str, &str); 14] = [
     ("volumes", "Volumes"),
     ("starts", "Starts"),
+    ("walls", "Walls"),
+    ("routes", "Routes"),
     ("items", "Items"),
     ("fxPoints", "Effect points"),
+    ("props", "Scenery"),
+    ("pieces", "Own scenery"),
+    ("lights", "Lights"),
+    ("cutscenes", "Cutscenes"),
     ("timers", "Timers"),
     ("variables", "Variables"),
     ("strings", "Texts"),
@@ -82,10 +91,25 @@ pub enum AddKind {
     FxPoint,
     /// a ready-made rule (rules_ui.rs): what it makes new goes there
     Rule,
+    /// a piece of scenery (scenery_ui.rs): the one chosen in its window
+    Prop,
+    /// a model of one's own (pieces_ui.rs): the one chosen in that window
+    Piece,
+    /// a light of the level's own (sky_ui.rs)
+    Light,
+    /// a wall across the road, an arena's edge, a way for the rivals (paths_ui.rs)
+    Wall,
+    Ring,
+    Route,
 }
 
 #[derive(Default)]
 pub struct EditState {
+    pub sky: crate::sky_ui::SkyState,
+    pub cut: crate::cutscene_ui::CutState,
+    /// the point selected of a wall or a route (a cutscene's shot), and whether clicks add more (paths_ui.rs)
+    pub point: usize,
+    pub drawing: bool,
     pub proj: Option<Project>,
     pub load_error: Option<String>,
     pub sel: Option<Sel>,
@@ -131,8 +155,14 @@ pub struct EditState {
     pub advanced: bool,
     /// the pickup "+ Add > Pickup, here" is making (items.rs)
     pub add_item_id: i64,
+    /// where "+ Add" looked for the ground first (add_placed): once more from higher if there was none
+    add_from: Option<[f32; 3]>,
     /// "+ Add > Rule...": the window of ready-made rules
     pub rules: crate::rules_ui::RulesState,
+    /// "+ Add > Scenery...": the window of the world's objects, by picture
+    pub scenery: crate::scenery_ui::SceneryState,
+    /// its pages of models of one's own (pieces_ui.rs)
+    pub pieces: crate::pieces_ui::PiecesState,
     /// warnings (the starts' boxes overlapping each other: xdlrs::level; against the world:
     /// the viewer's startcheck, by path)
     pub warnings: Vec<LevelError>,
@@ -161,7 +191,17 @@ pub struct EditState {
 }
 
 impl EditState {
+    /// opened, or on another world, and not looked at yet: nothing is known of its problems
+    pub fn unchecked(&self) -> bool {
+        self.proj.is_some() && self.checked_generation == 0
+    }
+
     /// Check again soon (something the check depends on changed: the cars' box).
+    /// The last check was of the level as it is now.
+    pub fn settled(&self) -> bool {
+        self.checking.is_none() && !self.recheck_pending && self.checked_generation == self.generation
+    }
+
     pub fn recheck(&mut self) {
         self.checked_generation = 0;
         self.recheck_pending = true;
@@ -175,7 +215,7 @@ impl EditState {
 
     /// What to go back to if this frame's edit happens: the state at this generation, taken once
     /// per generation (not every frame).
-    fn before(&mut self) -> std::rc::Rc<Snapshot> {
+    pub(crate) fn before(&mut self) -> std::rc::Rc<Snapshot> {
         let g = self.generation;
         match &self.snap {
             Some((sg, s)) if *sg == g => s.clone(),
@@ -205,12 +245,28 @@ impl IntoSnapshot for std::rc::Rc<Snapshot> {
     }
 }
 
+/// A point of a prop's model (its own axes) in the world: turned and tilted as it is, at `at`.
+pub(crate) fn prop_point(v: &Value, at: [f32; 3], q: [f32; 3]) -> [f32; 3] {
+    let [x, y, z, w] = xdlrs::level::prop_quat(v).map(|a| a as f32);
+    // q + 2w(u x q) + 2u x (u x q)
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let u = [x, y, z];
+    let t = cross(u, q).map(|c| 2.0 * c);
+    let c2 = cross(u, t);
+    [at[0] + q[0] + w * t[0] + c2[0], at[1] + q[1] + w * t[1] + c2[1], at[2] + q[2] + w * t[2] + c2[2]]
+}
+
 /// A volume of the level's own: its centre (a box's middle).
 fn own_volume_center(v: &Value) -> Option<[f32; 3]> {
     if let (Some(lo), Some(hi)) = (vec3(&v["box"]["min"]), vec3(&v["box"]["max"])) {
         return Some([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0]);
     }
     vec3(&v["center"])
+}
+
+/// A problem of the Level settings page (the time of day and the weather have their own).
+fn of_settings(e: &LevelError) -> bool {
+    e.file == "level.jsonc" && (!e.path.contains('/') || e.path.starts_with("medals/")) && !matches!(e.path.as_str(), "daylight" | "weather")
 }
 
 pub(crate) fn vec3(v: &Value) -> Option<[f32; 3]> {
@@ -305,22 +361,31 @@ impl Browser {
     // ---- per frame ---------------------------------------------------------------------------
 
     pub(crate) fn edit_tick(&mut self, ctx: &egui::Context) {
-        let cmd = ctx.input(|i| i.modifiers.command);
+        self.piece_boxes();
         let typing = ctx.egui_wants_keyboard_input();
-        if cmd && !typing {
-            let (z, s, shift) = ctx.input(|i| (i.key_pressed(egui::Key::Z), i.key_pressed(egui::Key::S), i.modifiers.shift));
+        // the key with Ctrl/Cmd as it was pressed: by the frame's end a quick tap has let go of both
+        let hit = |k: egui::Key| {
+            ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && modifiers.command => Some(modifiers.shift),
+                    _ => None,
+                })
+            })
+        };
+        if !typing {
             // (the Content tab has no undo of its own: Ctrl+Z there must not undo the level)
-            if z && !self.content.tab {
+            if let Some(shift) = hit(egui::Key::Z).filter(|_| !self.content.tab) {
                 self.edit_undo(shift);
             }
-            if s && self.content.tab {
-                self.content_save();
-            } else if s {
-                self.edit_save();
+            match hit(egui::Key::S) {
+                Some(_) if self.content.tab => self.content_save(),
+                Some(_) => self.edit_save(),
+                None => {}
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.level.edit.pick_link = None;
+            self.level.edit.drawing = false;
         }
         // a drag whose release the view never saw (the panel gone, Ctrl let go first): closed
         // here, or every later edit would fold into its undo point
@@ -466,6 +531,7 @@ impl Browser {
                             if self.level.edit.preview && self.world.status["world"].is_string() {
                                 if self.shows_level_world() {
                                     self.request("level", json!({"path": path, "overlay": false}), Pending::LevelApplied);
+                                    self.cut_send();
                                 } else {
                                     self.level.edit.preview_note += " · no preview: the world shown isn't the level's";
                                 }
@@ -474,6 +540,7 @@ impl Browser {
                         Err(errs) => {
                             self.level.edit.preview_note = format!("{} problem{} (the preview keeps the last good one)", errs.len(), if errs.len() == 1 { "" } else { "s" });
                             self.level.edit.errors = errs;
+                            self.cut_send();
                         }
                     }
                 }
@@ -543,8 +610,11 @@ impl Browser {
             _ => 15.0,
         };
         let key = format!(
-            "{}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}",
+            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}",
             self.level.edit.generation,
+            self.level.edit.point,
+            self.level.edit.cut.view,
+            self.cut_through(),
             self.level.edit.sel,
             editing,
             self.world.status["world"],
@@ -559,8 +629,12 @@ impl Browser {
         }
         self.level.edit.marks_key = key;
         let mut marks = Vec::new();
-        if editing {
+        if editing && self.cut_selected().is_some() {
+            // (nothing else: what the camera sees is to be seen)
+            self.cut_marks(&mut marks);
+        } else if editing {
             let p = self.level.edit.proj.as_ref().unwrap();
+            crate::paths_ui::marks(p, &self.level.edit.sel, self.level.edit.point, &mut marks);
             for (name, v) in p.own("starts") {
                 if let Some(c) = vec3(&v["pos"]) {
                     let sel = self.level.edit.sel == Some(Sel::Own("starts".into(), name.clone()));
@@ -572,6 +646,27 @@ impl Browser {
                 if let Some(c) = vec3(&v["pos"]) {
                     let sel = self.level.edit.sel == Some(Sel::Own("fxPoints".into(), name.clone()));
                     marks.push(json!({"kind": "sphere", "pos": c, "radius": 2.0, "color": if sel { json!([255, 240, 40]) } else { json!([255, 160, 40]) }}));
+                }
+            }
+            if let Some(Sel::Own(k, n)) = &self.level.edit.sel
+                && (k == "props" || k == "pieces")
+            {
+                // the selected piece of scenery: its box, turned as it is
+                let v = &p.level[k.as_str()][n.as_str()];
+                if let (Some(c), Some((lo, hi))) = (vec3(&v["pos"]), self.prop_box(v)) {
+                    for (a, b) in box_edges(lo, hi) {
+                        marks.push(json!({"kind": "line", "pos": prop_point(v, c, a), "to": prop_point(v, c, b), "color": [255, 240, 40]}));
+                    }
+                }
+            }
+            for (name, v) in p.own("lights") {
+                if let Some(c) = vec3(&v["pos"]) {
+                    let sel = self.level.edit.sel == Some(Sel::Own("lights".into(), name.clone()));
+                    let col = json!(crate::sky_ui::mark_colour(v));
+                    marks.push(json!({"kind": "sphere", "pos": c, "radius": 2.5, "color": if sel { json!([255, 240, 40]) } else { col.clone() }}));
+                    if sel {
+                        marks.push(json!({"kind": "sphere", "pos": c, "radius": v["reach"].as_f64().unwrap_or(160.0), "color": col}));
+                    }
                 }
             }
             for (name, v) in p.own("items") {
@@ -654,11 +749,33 @@ impl Browser {
         let p = self.level.edit.proj.as_ref()?;
         match self.level.edit.sel.as_ref()? {
             Sel::Own(k, n) if k == "volumes" => own_volume_center(&p.level["volumes"][n]).map(|c| (c, None)),
-            Sel::Own(k, n) if k == "starts" => vec3(&p.level["starts"][n]["pos"]).map(|c| (c, Some(p.level["starts"][n]["rotY"].as_f64().unwrap_or(0.0)))),
-            Sel::Own(k, n) if k == "items" || k == "fxPoints" => vec3(&p.level[k.as_str()][n]["pos"]).map(|c| (c, None)),
+            Sel::Own(k, n) if k == "starts" || k == "props" || k == "pieces" => vec3(&p.level[k.as_str()][n]["pos"]).map(|c| (c, Some(p.level[k.as_str()][n]["rotY"].as_f64().unwrap_or(0.0)))),
+            Sel::Own(k, n) if k == "items" || k == "fxPoints" || k == "lights" => vec3(&p.level[k.as_str()][n]["pos"]).map(|c| (c, None)),
+            Sel::Own(k, n) if k == "walls" || k == "routes" => crate::paths_ui::point_at(p, k, n, self.level.edit.point).map(|c| (c, None)),
             Sel::Base(t, path) => self.base_place(t, path),
             _ => None,
         }
+    }
+
+    /// The camera to the selection, near enough to work on it.
+    pub(crate) fn look_at_selected(&mut self) {
+        if self.cut_selected().is_some() {
+            self.cut_look();
+            return;
+        }
+        let Some((c, _)) = self.sel_place() else { return };
+        let r = match (&self.level.edit.sel, self.level.edit.proj.as_ref()) {
+            (Some(Sel::Own(k, n)), Some(p)) if k == "volumes" => p.level["volumes"][n.as_str()]["radius"].as_f64().unwrap_or(30.0) as f32,
+            (Some(Sel::Own(k, _)), _) if k == "walls" || k == "routes" => 45.0,
+            _ => 20.0,
+        };
+        self.look_at([c[0], c[1] + 4.0, c[2]], (r * 3.0).clamp(40.0, 1500.0), None);
+    }
+
+    /// The camera round a place, `far` from it; from above it at so many degrees, or as steep as it was (within reason).
+    pub(crate) fn look_at(&mut self, at: [f32; 3], far: f32, pitch: Option<f64>) {
+        let pitch = pitch.unwrap_or_else(|| self.camera["pitch"].as_f64().unwrap_or(20.0).clamp(12.0, 60.0));
+        self.request("camera", json!({"mode": "orbit", "target": at, "distance": far, "pitch": pitch}), Pending::Camera);
     }
 
     /// A base record's place (and a start's rotY), as the level's patches put it. A box (BSP)
@@ -979,18 +1096,19 @@ impl Browser {
                     v["center"] = json!([round(c[0]), round(c[1]), round(c[2])]);
                 }
             }
-            Sel::Own(k, n) if k == "starts" || k == "items" || k == "fxPoints" => {
+            Sel::Own(k, n) if k == "starts" || k == "items" || k == "fxPoints" || k == "props" || k == "pieces" || k == "lights" => {
                 let v = &mut p.level[k.as_str()][n.as_str()];
                 v["pos"] = json!([round(c[0]), round(c[1]), round(c[2])]);
-                if let (Some(r), true) = (rot, k == "starts") {
+                if let (Some(r), true) = (rot, k == "starts" || k == "props" || k == "pieces") {
                     v["rotY"] = json!((r * 10000.0).round() / 10000.0);
                 }
-                if (k == "items" || k == "fxPoints") && !dragging {
+                if (k == "items" || k == "fxPoints" || k == "props") && !dragging {
                     self.edited_maybe(before);
                     self.item_quad(k, n, c);
                     return;
                 }
             }
+            Sel::Own(k, n) if k == "walls" || k == "routes" => crate::paths_ui::set_point(p, k, n, self.level.edit.point, c),
             Sel::Base(t, path) => {
                 let f = pos_field(t);
                 // a box (BSP) volume: its center moved by as much as its box's middle (base_place)
@@ -1013,7 +1131,7 @@ impl Browser {
     }
 
     /// The quadrant a moved item or effect point is in (the viewer's quadat): once its move is done.
-    fn item_quad(&mut self, k: &str, n: &str, c: [f32; 3]) {
+    pub(crate) fn item_quad(&mut self, k: &str, n: &str, c: [f32; 3]) {
         // the reply belongs to this generation: one after an undo or a later edit is dropped
         let key = format!("{}|{k}/{n}", self.level.edit.generation);
         self.request("quadat", json!({"pos": c}), Pending::ItemQuad(key));
@@ -1043,41 +1161,100 @@ impl Browser {
             self.note("load the level's world to place things in it".into());
             return;
         };
-        self.request("raycast", json!({"from": [at[0], at[1] + 50.0, at[2]], "to": [at[0], at[1] - 5000.0, at[2]]}), Pending::AddAt(kind));
+        // from just above what the camera looks at (from 50 up, a roof over it was the ground);
+        // none under that: from higher, for a camera looking at a point below the ground
+        self.level.edit.add_from = Some(at);
+        self.request("raycast", json!({"from": [at[0], at[1] + 4.0, at[2]], "to": [at[0], at[1] - 5000.0, at[2]]}), Pending::AddAt(kind));
     }
 
     pub(crate) fn add_at_reply(&mut self, kind: AddKind, r: Value) {
+        let from = self.level.edit.add_from.take();
         let Some(g) = vec3(&r["point"]).filter(|_| r["hit"] == true) else {
+            if let Some(at) = from {
+                self.request("raycast", json!({"from": [at[0], at[1] + 50.0, at[2]], "to": [at[0], at[1] - 5000.0, at[2]]}), Pending::AddAt(kind));
+                return;
+            }
             self.note("no ground under the camera".into());
             return;
         };
-        if kind == AddKind::Item || kind == AddKind::FxPoint || kind == AddKind::Rule {
+        if matches!(kind, AddKind::Item | AddKind::FxPoint | AddKind::Rule | AddKind::Prop) {
             self.request("quadat", json!({"pos": g}), Pending::AddItem(g, kind));
             return;
         }
+        if kind == AddKind::Piece {
+            self.piece_add(g);
+            return;
+        }
         let yaw = self.camera["yaw"].as_f64().unwrap_or(0.0).to_radians();
+        let player = self.player_start();
         let mut rot = yaw + std::f64::consts::PI;
         if rot > std::f64::consts::PI {
             rot -= std::f64::consts::TAU;
         }
         let lift = 0.0f32; // a start's origin on the ground (its box reaches below it, as a car's does)
+        let g = if kind == AddKind::Start { self.free_start(g, yaw as f32) } else { g };
         let Some(p) = self.level.edit.proj.as_mut() else { return };
         let before = p.snapshot();
         let (k, name, v) = match kind {
             AddKind::Sphere => ("volumes", p.free_name("volumes", "volume"), json!({"center": [round(g[0]), round(g[1] + 5.0), round(g[2])], "radius": 30})),
             AddKind::BoxVolume => ("volumes", p.free_name("volumes", "box"), json!({"box": {"min": [round(g[0] - 20.0), round(g[1]), round(g[2] - 20.0)], "max": [round(g[0] + 20.0), round(g[1] + 25.0), round(g[2] + 20.0)]}})),
             AddKind::Start => ("starts", p.free_name("starts", "start"), json!({"pos": [round(g[0]), round(g[1] + lift), round(g[2])], "rotY": (rot * 10000.0).round() / 10000.0, "port": 0})),
-            AddKind::Item | AddKind::FxPoint | AddKind::Rule => return,
+            AddKind::Light => ("lights", p.free_name("lights", "light"), json!({"pos": [round(g[0]), round(g[1] + crate::sky_ui::LIGHT_UP), round(g[2])], "color": "#ffb866", "reach": 160})),
+            AddKind::Wall | AddKind::Ring | AddKind::Route => match Self::path_new(p, kind, g, yaw as f32) {
+                Some(x) => x,
+                None => return,
+            },
+            AddKind::Item | AddKind::FxPoint | AddKind::Rule | AddKind::Prop | AddKind::Piece => return,
         };
+        let mut v = v;
+        if kind == AddKind::Start {
+            // a rival, with something to do, that starts when you do
+            v["rival"] = json!({"does": crate::paths_ui::usual_role(p)});
+            if let Some(c) = &player {
+                p.wire_start(&name, c);
+            }
+        }
         set_own(p, k, &name, v);
         self.edited(before);
-        self.edit_select(Sel::Own(k.into(), name));
+        self.edit_select(Sel::Own(k.into(), name.clone()));
+        if kind == AddKind::Start {
+            self.snap_down();
+        }
+        if matches!(kind, AddKind::Wall | AddKind::Ring) {
+            self.path_ground(k, &name);
+        }
+        if kind == AddKind::Route {
+            self.path_ground(k, &name);
+            self.level.edit.point = 1;
+            self.level.edit.drawing = true;
+            self.toast("Click along the road: each click is the route's next point. Esc when it is done.", false);
+        }
+    }
+
+    /// Where a start at g doesn't stand in another: there, or beside it, a lane further each time.
+    fn free_start(&self, g: [f32; 3], yaw: f32) -> [f32; 3] {
+        let mut taken: Vec<[f32; 3]> = self.level.edit.proj.as_ref().map(|p| p.own("starts").iter().filter_map(|(_, v)| vec3(&v["pos"])).collect()).unwrap_or_default();
+        let base: Vec<String> = self.level.edit.base.get("tileCars").map(|l| l.iter().filter_map(|e| e["path"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+        taken.extend(base.iter().filter_map(|p| self.base_place("tileCars", p)).map(|(c, _)| c));
+        beside(g, yaw, &taken)
+    }
+
+    /// The player's car in the level: the link of the base world's start with port 1.
+    fn player_start(&self) -> Option<String> {
+        let p = self.level.edit.proj.as_ref()?;
+        let l = self.level.edit.base.get("tileCars")?;
+        let port = |e: &Value| e["path"].as_str().and_then(|x| p.patch(x, "port")).and_then(Value::as_i64).or_else(|| e["port"].as_i64());
+        l.iter().find(|e| port(e) == Some(1)).and_then(|e| e["path"].as_str()).map(|x| format!("{}{x}", p.base_prefix()))
     }
 
     pub(crate) fn add_item_reply(&mut self, g: [f32; 3], kind: AddKind, r: Value) {
         let q = r["quad"].as_i64().unwrap_or(-1);
         if kind == AddKind::Rule {
             self.rule_apply(Some(g), q);
+            return;
+        }
+        if kind == AddKind::Prop {
+            self.prop_add(g, q);
             return;
         }
         // an effect point: a copy of the base one selected (its emitter, its corona)
@@ -1167,12 +1344,16 @@ impl Browser {
                 if let Some(m) = p.level.get_mut(k.as_str()).and_then(Value::as_object_mut) {
                     m.remove(n);
                 }
+                if k == "starts" {
+                    p.unwire_start(n);
+                }
             }
             Sel::Trigger(n) => p.remove_trigger(n),
             _ => return,
         }
         self.edited(before);
         self.level.edit.sel = Some(Sel::Settings);
+        self.cut_left();
     }
 
     /// The level's links to the selection (what deleting it would break): worked out once per
@@ -1194,6 +1375,14 @@ impl Browser {
                 out.push(format!("trigger {}", t.name));
             }
         }
+        for (k, what) in [("walls", "wall"), ("cutscenes", "cutscene")] {
+            for (n, v) in p.own(k) {
+                let s = v.to_string();
+                if s.contains(&whole) || s.contains(&under) {
+                    out.push(format!("{what} {n}"));
+                }
+            }
+        }
         let out = std::rc::Rc::new(out);
         self.level.edit.uses = Some((g, link.to_string(), out.clone()));
         out
@@ -1203,6 +1392,9 @@ impl Browser {
 
     /// A click in the view while editing: what is there (or a link's target).
     pub(crate) fn edit_pick(&mut self, x: f32, y: f32) {
+        if self.path_click(x, y) {
+            return;
+        }
         self.request("pick", json!({"x": x, "y": y}), Pending::EditPick);
     }
 
@@ -1211,6 +1403,7 @@ impl Browser {
         let o = vec3(&r["origin"]);
         let d = vec3(&r["dir"]);
         let mut best: Option<(f32, Sel)> = r["path"].as_str().map(|p| (r["t"].as_f64().unwrap_or(1e9) as f32, Sel::Base(table_of(p).to_string(), p.to_string())));
+        let mut point = None;
         if let (Some(o), Some(d), Some(p)) = (o, d, self.level.edit.proj.as_ref()) {
             let mut own: Vec<(String, String, [f32; 3], f32)> = Vec::new();
             for (name, v) in p.own("volumes") {
@@ -1219,20 +1412,32 @@ impl Browser {
                     own.push(("volumes".into(), name.to_string(), c, r));
                 }
             }
-            for (k, r) in [("starts", 10.0f32), ("items", 4.0), ("fxPoints", 3.0)] {
+            for (k, r) in [("starts", 10.0f32), ("items", 4.0), ("fxPoints", 3.0), ("lights", 4.0)] {
                 for (name, v) in p.own(k) {
                     if let Some(c) = vec3(&v["pos"]) {
                         own.push((k.into(), name.to_string(), [c[0], c[1] + if k == "starts" { 2.5 } else { 0.0 }, c[2]], r));
                     }
                 }
             }
-            for (kind, name, c, r) in own {
+            for (k, (name, v)) in p.own("props").into_iter().map(|x| ("props", x)).chain(p.own("pieces").into_iter().map(|x| ("pieces", x))) {
+                if let (Some(c), Some((lo, hi))) = (vec3(&v["pos"]), self.prop_box(&v)) {
+                    let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+                    let r = (0..3).map(|i| ((hi[i] - lo[i]) / 2.0).powi(2)).sum::<f32>().sqrt() * 0.8;
+                    own.push((k.into(), name.to_string(), prop_point(&v, c, mid), r.max(1.5)));
+                }
+            }
+            // (the points of the walls and routes after the others, by which of them)
+            let first = own.len();
+            let pts = crate::paths_ui::pickable(p);
+            own.extend(pts.iter().map(|(k, n, _, c)| (k.to_string(), n.clone(), [c[0], c[1] + 1.5, c[2]], 6.0)));
+            for (at, (kind, name, c, r)) in own.into_iter().enumerate() {
                 {
                     let w = [c[0] - o[0], c[1] - o[1], c[2] - o[2]];
                     let tc = w[0] * d[0] + w[1] * d[1] + w[2] * d[2];
                     let d2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] - tc * tc;
                     if tc + r >= 0.0 && d2 <= r * r && best.as_ref().map(|b| tc < b.0).unwrap_or(true) {
                         best = Some((tc.max(0.0), Sel::Own(kind, name)));
+                        point = at.checked_sub(first).map(|i| pts[i].2);
                     }
                 }
             }
@@ -1251,6 +1456,7 @@ impl Browser {
             return;
         }
         self.edit_select(sel);
+        self.level.edit.point = point.unwrap_or(0);
     }
 
     pub(crate) fn edit_select(&mut self, sel: Sel) {
@@ -1258,7 +1464,11 @@ impl Browser {
             self.request("record", json!({"path": path}), Pending::Record(path.clone()));
         }
         self.level.edit.record = Value::Null;
+        self.level.edit.point = 0;
+        self.level.edit.cut.view = 0;
+        self.level.edit.drawing = false;
         self.level.edit.sel = Some(sel);
+        self.cut_left();
     }
 
     fn set_link(&mut self, trig: &str, path: &str, link: String) {
@@ -1287,7 +1497,7 @@ impl Browser {
             self.level.edit.drag_undo = 1;
         }
         if !self.level.edit.move_inflight {
-            self.level.edit.move_inflight = self.request("raycast", json!({"x": x, "y": y}), Pending::EditMove);
+            self.level.edit.move_inflight = self.move_ray(json!({"x": x, "y": y}));
         }
     }
 
@@ -1323,7 +1533,7 @@ impl Browser {
         self.level.edit.drag_undo = 0;
         self.level.edit.axis_drag = None;
         if let (true, Some(Sel::Own(k, n)), Some((c, _))) = (moved, self.level.edit.sel.clone(), self.sel_place())
-            && (k == "items" || k == "fxPoints")
+            && (k == "items" || k == "fxPoints" || k == "props")
         {
             self.item_quad(&k, &n, c);
         }
@@ -1383,7 +1593,7 @@ impl Browser {
     }
 
     /// "To the ground": straight down from the selection.
-    fn snap_down(&mut self) {
+    pub(crate) fn snap_down(&mut self) {
         if let (Some((c, Some(rot))), Some(sel)) = (self.sel_place(), self.level.edit.sel.clone()) {
             if matches!(&sel, Sel::Base(t, _) if t == "tileCars") || matches!(&sel, Sel::Own(k, _) if k == "starts") {
                 self.request("startcheck", json!({"starts": [{"pos": c, "rotY": rot}]}), Pending::StartSeat);
@@ -1391,8 +1601,13 @@ impl Browser {
             }
         }
         if let Some((c, _)) = self.sel_place() {
-            self.level.edit.move_offset = 0.0;
-            if self.request("raycast", json!({"from": [c[0], c[1] + 30.0, c[2]], "to": [c[0], c[1] - 3000.0, c[2]]}), Pending::EditMove) {
+            // (a piece of scenery stands on its foot, wherever its middle is)
+            self.level.edit.move_offset = match (&self.level.edit.sel, self.level.edit.proj.as_ref()) {
+                (Some(Sel::Own(k, n)), Some(p)) if k == "props" || k == "pieces" => self.prop_rest(&p.level[k.as_str()][n.as_str()]),
+                (Some(Sel::Own(k, _)), _) if k == "lights" => crate::sky_ui::LIGHT_UP,
+                _ => 0.0,
+            };
+            if self.piece_down(c) {
                 self.level.edit.move_inflight = true;
             }
         }
@@ -1429,6 +1644,14 @@ impl Browser {
                         act = Some(Box::new(|b| b.level.edit.rules.open = true));
                         ui.close();
                     }
+                    if ui.add_enabled(placed, egui::Button::new("Scenery...   ramps, bridges, barrels, signs: the world's, ready-made, or your own models")).clicked() {
+                        act = Some(Box::new(|b| b.level.edit.scenery.open = true));
+                        ui.close();
+                    }
+                    if ui.button("Time of day, weather...").clicked() {
+                        act = Some(Box::new(|b| b.edit_select(Sel::Sky)));
+                        ui.close();
+                    }
                     ui.separator();
                     ui.add_enabled_ui(placed, |ui| {
                         if ui.button("Sphere volume, here").clicked() {
@@ -1437,9 +1660,23 @@ impl Browser {
                         if ui.button("Box volume (BSP), here").clicked() {
                             act = Some(Box::new(|b| b.add_placed(AddKind::BoxVolume)));
                         }
-                        if ui.button("Start, here").clicked() {
+                        if ui.button("Rival, here").on_hover_text("a car the game drives, and where it starts: it races, fights, hunts you, or drives about").clicked() {
                             act = Some(Box::new(|b| b.add_placed(AddKind::Start)));
                         }
+                        ui.menu_button("Wall or route, here", |ui| {
+                            if ui.button("Wall across the road").on_hover_text("light no car gets through, across the way the camera looks").clicked() {
+                                act = Some(Box::new(|b| b.add_placed(AddKind::Wall)));
+                            }
+                            if ui.button("Arena edge, all round").on_hover_text("a ring that keeps every car inside").clicked() {
+                                act = Some(Box::new(|b| b.add_placed(AddKind::Ring)));
+                            }
+                            if ui.button("Route: click it along the road").on_hover_text("a way for the rivals: a race's course, or a road the game's don't know").clicked() {
+                                act = Some(Box::new(|b| b.add_placed(AddKind::Route)));
+                            }
+                            if ui.button("Route: the way I last drove").on_hover_text("the last test drive's, made into a route").clicked() {
+                                act = Some(Box::new(|b| b.path_from_drive(None)));
+                            }
+                        });
                         ui.menu_button("Pickup, here", |ui| {
                             if let Some(id) = pickup_groups(ui) {
                                 act = Some(Box::new(move |b| {
@@ -1448,12 +1685,18 @@ impl Browser {
                                 }));
                             }
                         });
+                        if ui.button("Light, here").on_hover_text("it lights the road, the walls and the cars").clicked() {
+                            act = Some(Box::new(|b| b.add_placed(AddKind::Light)));
+                        }
                         if ui.button("Effect point, here (a copy of the selected one)").clicked() {
                             act = Some(Box::new(|b| b.add_placed(AddKind::FxPoint)));
                         }
                     });
                     if !placed {
                         ui.label(egui::RichText::new("(load the level's world to place things)").small().weak());
+                    }
+                    if ui.add_enabled(placed, egui::Button::new("Cutscene: begin with what I see now")).on_hover_text("the camera leaves the driver and shows something: as the level starts, or when something happens. Its first shot is what you see now").clicked() {
+                        act = Some(Box::new(|b| b.cut_new()));
                     }
                     ui.separator();
                     for (k, label) in [("timers", "Timer"), ("variables", "Variable"), ("strings", "Text"), ("objectives", "Objective")] {
@@ -1500,7 +1743,8 @@ impl Browser {
         let filter = self.level.edit.filter.to_lowercase();
         let keep = |s: &str| filter.is_empty() || s.to_lowercase().contains(&filter);
         egui::ScrollArea::vertical().id_salt("level_lists").auto_shrink([false, false]).show(ui, |ui| {
-            label(ui, "Level settings".into(), Sel::Settings, has_err("level.jsonc", "") && errs.iter().any(|e| e.file == "level.jsonc" && !e.path.contains('/')), &mut pick);
+            label(ui, "Level settings".into(), Sel::Settings, has_err("level.jsonc", "") && errs.iter().any(of_settings), &mut pick);
+            label(ui, format!("Time, weather  ·  {}", crate::sky_ui::words(&p.level)), Sel::Sky, has_err("level.jsonc", "daylight") || has_err("level.jsonc", "weather"), &mut pick);
             egui::CollapsingHeader::new(format!("Triggers ({})", p.triggers.len())).default_open(true).show(ui, |ui| {
                 for t in &p.triggers {
                     if keep(&t.name) {
@@ -1515,6 +1759,7 @@ impl Browser {
                     for (n, v) in own {
                         // a pickup by what it is, and found by it
                         let what = if k == "items" { format!("  ·  {}", items::label(v["id"].as_i64().unwrap_or(0))) } else { String::new() };
+                        let what = if k == "props" { self.prop_words(&v) } else if k == "pieces" { self.piece_words(&v) } else { what };
                         if keep(&n) || keep(&what) {
                             label(ui, format!("{n}{what}"), Sel::Own(k.into(), n.clone()), has_err("level.jsonc", &format!("{k}/{n}")), &mut pick);
                         }
@@ -1529,7 +1774,11 @@ impl Browser {
             for (t, title) in BASE_TABLES {
                 let Some(list) = self.level.edit.base.get(t) else { continue };
                 // volumes: spheres, and boxes (BSP) whose box the viewer found
-                let what = |e: &Value| if t == "items" { e["id"].as_i64().map(items::label).unwrap_or_default() } else { String::new() };
+                let what = |e: &Value| match t {
+                    "items" => e["id"].as_i64().map(items::label).unwrap_or_default(),
+                    "instances" => crate::scenery_ui::words(e).to_string(),
+                    _ => String::new(),
+                };
                 let rows: Vec<&Value> = list.iter().filter(|e| t != "volumes" || e.get("pos").is_some()).filter(|e| keep(e["path"].as_str().unwrap_or("")) || keep(&what(e))).collect();
                 egui::CollapsingHeader::new(format!("{title} ({})", rows.len())).id_salt(t).show(ui, |ui| {
                     for e in rows.into_iter().take(400) {
@@ -1567,6 +1816,9 @@ impl Browser {
             if ui.add_enabled(dirty, egui::Button::new(if dirty { "💾 Save*" } else { "💾 Save" })).on_hover_text("Ctrl/Cmd+S: the changed files, their comments kept").clicked() {
                 self.edit_save();
             }
+            if self.sel_place().is_some() && ui.button("Look at it").on_hover_text("the camera to what is selected (F over the 3D view)").clicked() {
+                self.look_at_selected();
+            }
             ui.checkbox(&mut self.level.edit.advanced, "all fields").on_hover_text("also the fields the game never reads (editor ids, unknown bytes)");
         });
         if !self.level.edit.saved_note.is_empty() {
@@ -1578,24 +1830,25 @@ impl Browser {
         ui.separator();
         egui::ScrollArea::vertical().id_salt("inspector").auto_shrink([false, false]).show(ui, |ui| match sel {
             Sel::Settings => self.inspect_settings(ui),
+            Sel::Sky => self.inspect_sky(ui),
             Sel::Own(k, n) => self.inspect_own(ui, &k, &n),
             Sel::Trigger(n) => self.inspect_trigger(ui, &n),
             Sel::Base(t, path) => self.inspect_base(ui, &t, &path),
         });
     }
 
-    fn errors_for(&self, file: &str, path: &str) -> Vec<LevelError> {
+    pub(crate) fn errors_for(&self, file: &str, path: &str) -> Vec<LevelError> {
         self.level.edit.errors.iter().filter(|e| e.file == file && (path.is_empty() || e.path == path || e.path.starts_with(&format!("{path}/")))).cloned().collect()
     }
 
-    fn show_errors(ui: &mut egui::Ui, errs: &[LevelError]) {
+    pub(crate) fn show_errors(ui: &mut egui::Ui, errs: &[LevelError]) {
         for e in errs {
             ui.add(egui::Label::new(egui::RichText::new(format!("⚠ {}{}{}", e.path, if e.path.is_empty() { "" } else { ": " }, e.message)).color(egui::Color32::LIGHT_RED)).wrap());
         }
     }
 
     fn inspect_settings(&mut self, ui: &mut egui::Ui) {
-        let errs: Vec<LevelError> = self.level.edit.errors.iter().filter(|e| e.file == "level.jsonc" && !e.path.contains('/')).cloned().collect();
+        let errs: Vec<LevelError> = self.level.edit.errors.iter().filter(|e| of_settings(e)).cloned().collect();
         Self::show_errors(ui, &errs);
         let before = self.level.edit.before();
         let p = self.level.edit.proj.as_mut().unwrap();
@@ -1727,7 +1980,7 @@ impl Browser {
                 }
             }
             "joyride" => {
-                ui.label(egui::RichText::new("Joyride: free roam, no AI. Collectibles are items with an item_pickup trigger (count them in a variable; end_level result 4 wins); keys unlock cars with code_variable_modify_value 100 (arg: the car)").small().weak());
+                ui.label(egui::RichText::new("Joyride: free roam (its rivals drive about unless told otherwise). Collectibles are items with an item_pickup trigger (count them in a variable; end_level result 4 wins); keys unlock cars with code_variable_modify_value 100 (arg: the car)").small().weak());
             }
             "mission" | "adventure" => {
                 ui.label(egui::RichText::new("Mission: an objective chain (Objectives: text, done variable), triggers that set each done variable and end_level (result 4: won, 0: lost); the retail AI as its level has it").small().weak());
@@ -1740,6 +1993,7 @@ impl Browser {
         if keep {
             self.keep_collectibles();
         }
+        self.inspect_medals(ui);
         if mode == "drag" && self.shows_level_world() && ui.button("Check the lanes").clicked() {
             self.lane_check();
         }
@@ -1770,6 +2024,26 @@ impl Browser {
             ui.label(egui::RichText::new("(not in the level)").weak());
             return;
         }
+        if kind == "props" {
+            self.inspect_prop(ui, name);
+            return;
+        }
+        if kind == "pieces" {
+            self.inspect_piece(ui, name);
+            return;
+        }
+        if kind == "lights" {
+            self.inspect_light(ui, name);
+            return;
+        }
+        if kind == "cutscenes" {
+            self.inspect_cutscene(ui, name);
+            return;
+        }
+        if kind == "walls" || kind == "routes" {
+            self.inspect_path(ui, if kind == "walls" { "walls" } else { "routes" }, name);
+            return;
+        }
         if kind == "starts" || kind == "items" || kind == "fxPoints" {
             let errs = self.errors_for("level.jsonc", &format!("{kind}/{name}"));
             Self::show_errors(ui, &errs);
@@ -1788,6 +2062,8 @@ impl Browser {
             ui.add(egui::Label::new(egui::RichText::new("drag an axis of the gizmo, or Ctrl/Cmd + drag over the ground, to move it; Ctrl/Cmd + wheel turns a start").small().weak()).wrap());
             let before = self.level.edit.before();
             let p = self.level.edit.proj.as_mut().unwrap();
+            let usual_role = crate::paths_ui::usual_role(p);
+            let rival = kind == "starts" && !(1..=4).contains(&p.level[kind][name]["port"].as_i64().unwrap_or(0));
             let mut rec = p.level[kind][name].clone();
             let v = &mut rec;
             let mut changed = false;
@@ -1808,19 +2084,34 @@ impl Browser {
                 ui.end_row();
                 if kind == "starts" {
                     ui.label("facing");
-                    let mut deg = v["rotY"].as_f64().unwrap_or(0.0).to_degrees();
+                    let mut deg = v["rotY"].as_f64().unwrap_or(0.0).to_degrees().clamp(-180.0, 180.0); // (-3.1416 is just past -180: the field would change it every frame)
                     if ui.add(egui::DragValue::new(&mut deg).speed(1.0).range(-180.0..=180.0).suffix("°")).changed() {
                         v["rotY"] = json!((deg.to_radians() * 10000.0).round() / 10000.0);
                         changed = true;
                     }
                     ui.end_row();
-                    ui.label("port");
+                    ui.label("driven by");
                     let mut port = v["port"].as_i64().unwrap_or(0);
-                    if ui.add(egui::DragValue::new(&mut port).range(0..=8)).on_hover_text("1-4: a player's start; 0: an AI car's").changed() {
+                    let who = |n: i64| match n {
+                        1..=4 => format!("player {n}"),
+                        _ => "the game: a rival".to_string(),
+                    };
+                    egui::ComboBox::from_id_salt("start_port").selected_text(who(port)).width(230.0).show_ui(ui, |ui| {
+                        for n in 0..=4 {
+                            changed |= ui.selectable_value(&mut port, n, who(n)).changed();
+                        }
+                    });
+                    if v["port"].as_i64().unwrap_or(0) != port {
                         v["port"] = json!(port);
-                        changed = true;
+                        if port != 0 {
+                            v.as_object_mut().unwrap().remove("rival");
+                        }
                     }
                     ui.end_row();
+                    if !(1..=4).contains(&port) {
+                        changed |= Self::rival_fields(ui, v, name, usual_role, true);
+                        changed |= Self::rival_car(ui, v, name);
+                    }
                 } else if kind == "fxPoints" {
                     ui.label("quadrant");
                     ui.label(v["quad"].to_string());
@@ -1873,6 +2164,9 @@ impl Browser {
                     *slot = rec;
                 }
                 self.edited(before);
+            }
+            if rival {
+                self.rival_notes(ui);
             }
             return;
         }
@@ -2023,6 +2317,12 @@ impl Browser {
                 ui.label(egui::RichText::new(format!("drawn and checked as every car's box at once: {:.2} wide, {:.2} high, {:.2} long ({} cars)", size(0), size(1), size(2), self.level.edit.spawn_box["cars"])).small().weak());
             }
         }
+        if table == "tileCars" {
+            self.inspect_base_rival(ui, path);
+        }
+        if table == "instances" {
+            self.inspect_standing(ui, path);
+        }
         if table == "tileCars" || table == "volumes" || table == "items" {
             ui.horizontal(|ui| {
                 if ui.button("To the ground").clicked() {
@@ -2164,7 +2464,7 @@ impl Browser {
     fn make_link_candidates(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         let Some(p) = self.level.edit.proj.as_ref() else { return out };
-        for (k, _) in OWN_KINDS {
+        for (k, _) in OWN_KINDS.iter().filter(|(k, _)| !["lights", "walls", "routes", "cutscenes", "pieces"].contains(k)) {
             for (n, _) in p.own(k) {
                 out.push((format!("{k}: {n} (level)"), format!("level://{k}/{n}")));
             }
@@ -2190,7 +2490,18 @@ fn box_edges(lo: [f32; 3], hi: [f32; 3]) -> Vec<([f32; 3], [f32; 3])> {
     [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)].iter().map(|&(a, b)| (c(a), c(b))).collect()
 }
 
-fn set_own(p: &mut Project, kind: &str, name: &str, v: Value) {
+/// The first place from g sideways (right, left, further right...) no other is within a car's room of.
+fn beside(g: [f32; 3], yaw: f32, taken: &[[f32; 3]]) -> [f32; 3] {
+    (0..16)
+        .map(|i| {
+            let s = 15.0 * ((i + 1) / 2) as f32 * if i % 2 == 1 { 1.0 } else { -1.0 };
+            [g[0] + yaw.cos() * s, g[1], g[2] - yaw.sin() * s]
+        })
+        .find(|c| taken.iter().all(|t| (t[0] - c[0]).hypot(t[2] - c[2]) > 13.0 || (t[1] - c[1]).abs() > 12.0))
+        .unwrap_or(g)
+}
+
+pub(crate) fn set_own(p: &mut Project, kind: &str, name: &str, v: Value) {
     if !p.level[kind].is_object() {
         p.level[kind] = json!({});
     }
@@ -2232,7 +2543,7 @@ pub(crate) fn refused_patch(e: &str) -> Option<(String, String, String)> {
     Some((path.to_string(), field.to_string(), inner[close + 3..].to_string()))
 }
 
-fn round(x: f32) -> f64 {
+pub(crate) fn round(x: f32) -> f64 {
     ((x as f64) * 100.0).round() / 100.0
 }
 

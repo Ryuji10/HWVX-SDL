@@ -14,6 +14,8 @@ pub mod content;
 pub mod content_retail;
 pub mod content_sounds;
 pub mod testdrive;
+pub mod driven;
+pub mod cuts;
 /// moved to the xdlrs crate (tools/xdlrs), kept here under its old path
 pub use xdlrs::jsonc_edit;
 pub mod level_model;
@@ -23,5 +25,8 @@ pub mod gizmo;
 pub mod ffmpeg;
 pub mod movie;
 pub mod art;
+pub mod carpic;
 pub mod install;
+pub mod gadget;
+pub mod versions;
 pub mod audio_index;

@@ -58,6 +58,7 @@
 #include "AI.h"
 #include "World.h"
 #include "Port_Online.h"
+#include "Port_Cutscene.h"
 
 void Port_AICarFollowPath(AICar *ai);
 void Port_AICarAttack(AICar *ai, Thing *enemy, AIStateSlot *fallback);
@@ -651,7 +652,7 @@ s32 Port_AutopilotDrive(Player *player) {
         return 0;
     }
     s_timeMs += g_iDeltaTimeMS;
-    if (player->flags & 1) {
+    if ((player->flags & 1) || Port_CutsceneHolds()) {
         /* held by the level's script (intro, results): the game's controls,
          * only the round watched */
         if (WatchRound(player, car)) {

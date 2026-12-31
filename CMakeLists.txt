@@ -89,6 +89,31 @@ file(WRITE ${HWVX_GEN_DIR}/engine_data.h.new
 execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/engine_data.S.new ${HWVX_GEN_DIR}/engine_data.S)
 execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/engine_data.h.new ${HWVX_GEN_DIR}/engine_data.h)
 set_source_files_properties(${HWVX_GEN_DIR}/engine_data.S PROPERTIES OBJECT_DEPENDS "${HWVX_ENGINES}")
+# The skies of the times of day (assets/skies, one .jpg per time; src/game/Port_Daylight.c), the same way.
+file(GLOB HWVX_SKIES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/skies/*.jpg)
+if(APPLE)
+    set(HWVX_SKY_ASM "    .const_data\n")
+elseif(WIN32)
+    set(HWVX_SKY_ASM "    .section .rdata,\"dr\"\n")
+else()
+    set(HWVX_SKY_ASM "    .section .note.GNU-stack,\"\",%progbits\n    .section .rodata\n")
+endif()
+set(HWVX_SKY_H "/* Generated from assets/skies (CMakeLists.txt). */\n")
+set(HWVX_SKY_TAB "")
+set(i 0)
+foreach(jpg ${HWVX_SKIES})
+    get_filename_component(time "${jpg}" NAME_WE)
+    string(APPEND HWVX_SKY_ASM "    .balign 16\n    .globl ${HWVX_ENGINE_SYM}g_sky${i}\n${HWVX_ENGINE_SYM}g_sky${i}:\n    .incbin \"${jpg}\"\n    .globl ${HWVX_ENGINE_SYM}g_sky${i}End\n${HWVX_ENGINE_SYM}g_sky${i}End:\n    .byte 0\n")
+    string(APPEND HWVX_SKY_H "extern const unsigned char g_sky${i}[], g_sky${i}End[];\n")
+    string(APPEND HWVX_SKY_TAB "    { \"${time}\", g_sky${i}, g_sky${i}End },\n")
+    math(EXPR i "${i} + 1")
+endforeach()
+file(WRITE ${HWVX_GEN_DIR}/skies_data.S.new "${HWVX_SKY_ASM}")
+file(WRITE ${HWVX_GEN_DIR}/skies_data.h.new
+    "${HWVX_SKY_H}static const struct {\n    const char *name;\n    const unsigned char *data, *end;\n} s_skyFiles[] = {\n${HWVX_SKY_TAB}    { \"\", 0, 0 },\n};\n")
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/skies_data.S.new ${HWVX_GEN_DIR}/skies_data.S)
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/skies_data.h.new ${HWVX_GEN_DIR}/skies_data.h)
+set_source_files_properties(${HWVX_GEN_DIR}/skies_data.S PROPERTIES OBJECT_DEPENDS "${HWVX_SKIES}")
 # The port's own challenges and arenas (assets/levels; src/game/Port_OwnLevels.c), in the program too.
 file(GLOB HWVX_LEVELS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/levels/*.jsonc)
 set(HWVX_LEVEL_H "/* Generated from assets/levels (CMakeLists.txt). */\n")
@@ -107,6 +132,36 @@ file(WRITE ${HWVX_GEN_DIR}/level_data.h.new
     "${HWVX_LEVEL_H}static const struct {\n    const char *file;\n    const unsigned char *data;\n    unsigned size;\n} s_shipped[] = {\n${HWVX_LEVEL_TAB}    { \"\", 0, 0 },\n};\n")
 execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/level_data.h.new ${HWVX_GEN_DIR}/level_data.h)
 unset(hex)
+# The port's own gadgets (assets/gadgets; src/game/Port_Gadgets.c): every file but the Blender sources, as the
+# engine recordings are.
+file(GLOB_RECURSE HWVX_GADGETS CONFIGURE_DEPENDS RELATIVE ${CMAKE_SOURCE_DIR}/assets/gadgets
+    ${CMAKE_SOURCE_DIR}/assets/gadgets/*.jsonc ${CMAKE_SOURCE_DIR}/assets/gadgets/*.glb
+    ${CMAKE_SOURCE_DIR}/assets/gadgets/*.png ${CMAKE_SOURCE_DIR}/assets/gadgets/*.wav)
+if(APPLE)
+    set(HWVX_GADGET_ASM "    .const_data\n")
+elseif(WIN32)
+    set(HWVX_GADGET_ASM "    .section .rdata,\"dr\"\n")
+else()
+    set(HWVX_GADGET_ASM "    .section .note.GNU-stack,\"\",%progbits\n    .section .rodata\n")
+endif()
+set(HWVX_GADGET_H "/* Generated from assets/gadgets (CMakeLists.txt). */\n")
+set(HWVX_GADGET_TAB "")
+set(HWVX_GADGET_DEPS "")
+set(i 0)
+foreach(name ${HWVX_GADGETS})
+    set(path "${CMAKE_SOURCE_DIR}/assets/gadgets/${name}")
+    list(APPEND HWVX_GADGET_DEPS ${path})
+    string(APPEND HWVX_GADGET_ASM "    .balign 16\n    .globl ${HWVX_ENGINE_SYM}g_gadget${i}\n${HWVX_ENGINE_SYM}g_gadget${i}:\n    .incbin \"${path}\"\n    .globl ${HWVX_ENGINE_SYM}g_gadget${i}End\n${HWVX_ENGINE_SYM}g_gadget${i}End:\n    .byte 0\n")
+    string(APPEND HWVX_GADGET_H "extern const unsigned char g_gadget${i}[], g_gadget${i}End[];\n")
+    string(APPEND HWVX_GADGET_TAB "    { \"${name}\", g_gadget${i}, g_gadget${i}End },\n")
+    math(EXPR i "${i} + 1")
+endforeach()
+file(WRITE ${HWVX_GEN_DIR}/gadget_data.S.new "${HWVX_GADGET_ASM}")
+file(WRITE ${HWVX_GEN_DIR}/gadget_data.h.new
+    "${HWVX_GADGET_H}static const struct {\n    const char *name;\n    const unsigned char *data, *end;\n} s_gadgetFiles[] = {\n${HWVX_GADGET_TAB}    { \"\", 0, 0 },\n};\n")
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/gadget_data.S.new ${HWVX_GEN_DIR}/gadget_data.S)
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${HWVX_GEN_DIR}/gadget_data.h.new ${HWVX_GEN_DIR}/gadget_data.h)
+set_source_files_properties(${HWVX_GEN_DIR}/gadget_data.S PROPERTIES OBJECT_DEPENDS "${HWVX_GADGET_DEPS}")
 include_directories(${HWVX_GEN_DIR})
 
 # Compressed audio for mods (src/audiodec over src/third_party's dr_wav/dr_flac/
@@ -127,6 +182,8 @@ endif()
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/game/*.c)
 file(GLOB PORT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/port/*.c)
 list(APPEND PORT_SOURCES ${HWVX_GEN_DIR}/engine_data.S)
+list(APPEND PORT_SOURCES ${HWVX_GEN_DIR}/skies_data.S)
+list(APPEND PORT_SOURCES ${HWVX_GEN_DIR}/gadget_data.S)
 
 if(ANDROID)
     # SDL's Java activity loads libSDL3.so and libmain.so. The Gradle build
@@ -392,7 +449,7 @@ endif()
 set(HWVX_DISCORD_APP_ID "1587048725644320918" CACHE STRING "Discord application ID for the status")
 set_source_files_properties(${CMAKE_SOURCE_DIR}/src/port/discord.c PROPERTIES
     COMPILE_DEFINITIONS HWVX_DISCORD_APP_ID="${HWVX_DISCORD_APP_ID}")
-set_source_files_properties(${CMAKE_SOURCE_DIR}/src/port/main_sdl.c PROPERTIES
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/port/main_sdl.c ${CMAKE_SOURCE_DIR}/src/port/versions.c PROPERTIES
     COMPILE_DEFINITIONS HWVX_VERSION_STRING="${HWVX_VERSION}")
 
 if(WIN32)

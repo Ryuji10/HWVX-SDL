@@ -1,0 +1,11 @@
+// Red and white, all year long.
+{
+    "flame": {
+        "colors": ["#ff1c28", "#ffb4b4", "#ffffff"],
+        "picture": "Candy.png",
+        "size": 2
+    },
+    "trail": {
+        "picture": "Candy Trail.png"
+    }
+}

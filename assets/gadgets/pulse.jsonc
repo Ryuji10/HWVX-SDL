@@ -1,0 +1,40 @@
+// A gadget made with HWVX Editor. What each line does: src/game/Port_Gadgets.c in the port's source.
+{
+  "format_version": 1,
+  "name": "Pulse Blaster",
+  "kind": "blaster",
+  "model": "pulse.glb",
+  "icon": "pulse-icon.png",
+  "picture": "pulse.png",
+  "scale": 5.1,
+  "turn": 0,
+  "place": [0, 0, 0],
+  "shots": 12,
+  "max_shots": 24,
+  "reload": 0.5,
+  "kick": 0.8,
+  "fire": {
+    "from": "Muzzle",
+    "burst": [2, 0.12],
+    "count": 1,
+    "spread": [0.6, 0.6],
+    "speed": 900,
+    "range": 600,
+    "damage": 35,
+    "weight": 0.2,
+    "model": "bolt",
+    "size": 1,
+    "stretch": 1,
+    "glow": [80, 230, 255],
+    "flash": 1.1,
+    "smoke": 0
+  },
+  "hit_sound": { "file": "fx/pellet-hit.wav", "volume": 0.25, "far": 300 },
+  "rivals": { "near": 0, "far": 450, "angle": 15 },
+  "sounds": [
+    { "clip": "fire", "at": 0.0, "file": "fx/blaster.wav", "volume": 0.65, "far": 700 },
+    { "clip": "fire", "at": 0.12, "file": "fx/blaster.wav", "volume": 0.65, "far": 700 },
+    { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300 },
+    { "clip": "stow", "at": 0, "file": "fx/in.wav", "volume": 0.5, "far": 300 }
+  ]
+}

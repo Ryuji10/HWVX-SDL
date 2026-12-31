@@ -1,11 +1,14 @@
 #include <SDL3/SDL.h>
 #include "common.h"
+#include "Port_Pieces.h"
 #include "Port_Proto.h"
 #include "Port_Content.h"
 #include "Port_Online.h"
 #include "Port_BattleItems.h"
 #include "Port_Level.h"
 #include "Port_Collect.h"
+#include "Port_Shop.h"
+#include "Port_LevelPlay.h"
 #include "Port_OwnLevels.h"
 #include "Port_World.h"
 #include "Port_BattleAI.h"
@@ -353,6 +356,8 @@ s32 ActionEndLevel(s32 *arg0)
     #define g_GameProgressionEndState ((s32 *)(void *)&g_GameProgressionEndState)
 
     Port_Log("progression: the level ends: %s (sequence %d)", arg0[0] == 4 ? "won" : "lost", (int)arg0[1]);  /* port: tests */
+    Port_MedalsLevelEnds(arg0[0] == 4);     /* port (Port_Medals.c) */
+    Port_GearsLevelEnds(arg0[0] == 4);      /* port (Port_Gears.c) */
     if (GameSettings_GetCodeVariable(0x198, 0) != 0) {
         ExitStateGamePlay(0xC);
     } else {
@@ -612,7 +617,9 @@ s32 LoadWorldProcess(char *world, s8 loaded)
                 packID = FileStreaming_LoadDataPack(GETP(GETP(WORLD()->gameData)->itemPack), 8, 3, 0);
             }
             Port_CollectWorld(GETP(GETP(WORLD()->gameData)->itemPack));     /* port: this level's hidden pickups */
+            Port_GearsWorld(GETP(GETP(WORLD()->gameData)->itemPack));       /* port: the gold gears disabled cars leave */
             Port_OwnLevelWorld(GETP(GETP(WORLD()->gameData)->itemPack));    /* port: and those of one of the port's own */
+            Port_PiecesWorld();                 /* port: and what a level's own pickups give */
         }
         if (!IsLoadingThreadRunning())
         {

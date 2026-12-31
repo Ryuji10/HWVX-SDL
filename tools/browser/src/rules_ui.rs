@@ -53,6 +53,7 @@ impl Browser {
             here: here.map(|g| [g[0] as f64, g[1] as f64, g[2] as f64]).unwrap_or_default(),
             quad,
             pickups_ok: quad >= 0,
+            yaw: self.camera["yaw"].as_f64().unwrap_or(0.0).to_radians(),
         })
     }
 
@@ -146,6 +147,8 @@ impl Browser {
                     ui.label(egui::RichText::new(r.seen).small().weak());
                     ui.add_space(6.0);
                     let zones: Vec<String> = p.own("volumes").iter().map(|(n, _)| n.to_string()).collect();
+                    let walls: Vec<String> = p.own("walls").iter().map(|(n, _)| n.to_string()).collect();
+                    let scenes: Vec<String> = p.own("cutscenes").iter().map(|(n, _)| n.to_string()).collect();
                     let pickups: Vec<(String, i64)> = p.own("items").iter().map(|(n, v)| (n.to_string(), v["id"].as_i64().unwrap_or(-1))).collect();
                     egui::Grid::new("rule_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                         for i in r.inputs {
@@ -171,13 +174,18 @@ impl Browser {
                                         st.values.insert((*key).into(), json!(s));
                                     }
                                 }
-                                Input::Zone { key, label } => {
+                                Input::Zone { key, label } | Input::Wall { key, label } | Input::Scene { key, label } => {
                                     ui.label(*label);
+                                    let (new, zones) = match i {
+                                        Input::Wall { .. } => ("a new one, across the road here", &walls),
+                                        Input::Scene { .. } => ("a new one", &scenes),
+                                        _ => ("a new zone, here", &zones),
+                                    };
                                     let now = st.values.get(*key).and_then(Value::as_str).unwrap_or("").to_string();
                                     let mut pick = now.clone();
-                                    egui::ComboBox::from_id_salt(("rule_zone", *key)).selected_text(if now.is_empty() { "a new zone, here" } else { now.as_str() }).show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut pick, String::new(), "a new zone, here");
-                                        for z in &zones {
+                                    egui::ComboBox::from_id_salt(("rule_zone", *key)).selected_text(if now.is_empty() { new } else { now.as_str() }).show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut pick, String::new(), new);
+                                        for z in zones {
                                             ui.selectable_value(&mut pick, z.clone(), z);
                                         }
                                     });

@@ -13,6 +13,9 @@ void FlashHolder_Init(void) {
 s32 FlashHolder_Add(FlashDef *flash, Vector4 *pos, s32 arg2, f32 time) {
     s32 i;
 
+    if (GETP(flash->colorKey) == NULL) {
+        return -1;      /* port: a level's or a mod's blast with no colours for a flash */
+    }
     for (i = 0; i < 16; i++) {
         if (GETP(g_pFlash[i].flash) == NULL) {
             SETP(g_pFlash[i].flash, flash);

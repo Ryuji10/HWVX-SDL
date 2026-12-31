@@ -4,6 +4,7 @@
 #include "CarA.h"
 #include "ThingManager.h"
 #include "WildCard.h"
+#include "Port_Gadgets.h"
 
 
 
@@ -694,6 +695,10 @@ void WildcardState_Heartbeat(WildCardSlot *slot, u8 *mtx, void *thing) {
     Quaternion out;
     u8 frames[0x800];
 
+    if (Port_GadgetIs(GETP(slot->item))) {      /* port: one of its own, with keys of another kind */
+        Port_GadgetHeartbeat(slot, (Matrix4 *)mtx, thing);
+        return;
+    }
     layers[0].blend += g_fDeltaTimeSec;
     if (layers[0].blend > 1.0f) {
         layers[0].blend = 1.0f;
@@ -788,7 +793,8 @@ void TEST_AnimTraverseHeirarchyToMatricesWorld(Vector4 *quat, void *pos0, void *
                     frames = &((AnimBone *)frames)[((AnimBone *)frames)->next];
                 }
             }
-        } else {
+        } else if (i + 1 < (u32)skel) {   /* port: after the last bone nothing is left to go back to
+                                             * (the original read below its stacks and dropped it) */
             pos = *--posSp;
             rotSp -= bone->pop + 1;
             rot = *rotSp++;

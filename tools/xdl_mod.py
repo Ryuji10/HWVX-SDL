@@ -780,7 +780,8 @@ class Manifest:
                     self.err(w, "isn't an object")
                     continue
                 for k in e:
-                    if k not in ("extends", "name", "thumbnail", "unlocked", "patch", "recipes"):
+                    if k not in ("extends", "name", "thumbnail", "unlocked", "patch", "recipes") and not (
+                            kind == "cars" and k in ("model", "skins")):
                         self.err(f"{w}.{k}", "isn't a member of an entry")
                 ext = self._str(e, "extends", w, True, regex)
                 if "extends" in e and ext is None:

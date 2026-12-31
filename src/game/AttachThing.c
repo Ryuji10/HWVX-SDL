@@ -2,10 +2,14 @@
  * on other things as slaves (lights, glows); and radar blips, the markers
  * with a health bar drawn over cars. */
 #include "common.h"
+#include "Port_Cutscene.h"
+#include "common.h"
+#include "Port_Nitro.h"
 #include "Port_Online.h"
 #include "Gfx.h"
 #include "AttachThing.h"
 #include "Particle.h"
+#include "gx_skin.h"
 
 
 extern u32 g_attachVTable[];
@@ -19,6 +23,7 @@ s32 AttachThing_Init(struct AttachThing *attach, struct AttachParams *data)
     AttachInfo *info;
 
     Thing_Init(thing, (s32)HND(data));
+    attach->look = Port_NitroFlame();   /* port */
     thing->player.h = data->player.h;
     thing->pos = data->pos;
     SETP(attach->info, GETP(data->info));
@@ -118,9 +123,10 @@ void AttachThing_DrawCorona(struct AttachThing *attach) {
             scaled.b = attach->color.color.b * fade;
             scaled.a = attach->color.color.a;
             color = scaled;
+            Port_NitroColor(attach->look, 0, &color);   /* port */
             /* port: GC passes ints and floats in separate registers, so the decomp's
              * (scaleX, scaleY, blend) order reaches (flag, a, b) as (blend, scaleX, scaleY) */
-            Gfx_AddCorona(&screen, GETP(attach->info)->visual, &color, GETP(attach->info)->blend,
+            Gfx_AddCorona(&screen, Port_NitroTexture(attach->look, 0, (u16)GETP(attach->info)->visual), &color, GETP(attach->info)->blend,
                           attach->scale.v.x, attach->scale2.v.x);
         }
     }
@@ -136,9 +142,10 @@ void AttachThing_Draw(struct AttachThing *attach) {
         info = GETP(attach->info);
         switch (info->type) {
         case 0:
-            sprite = Gfx_AddBillBoardSprite((u16)info->visual);
+            sprite = Gfx_AddBillBoardSprite(Port_NitroTexture(attach->look, 0, (u16)info->visual));   /* port */
             sprite->blend = GETP(attach->info)->blend;
             sprite->color = attach->color.color;
+            Port_NitroColor(attach->look, 0, &sprite->color);   /* port */
             sprite->rot = attach->scale2.v.x;
             sprite->size = attach->scale.v.x;
             sprite->x = attach->base.pos.x;
@@ -157,17 +164,20 @@ void AttachGeometry_Draw(struct AttachThing *attach) {
     AttachInfo *info;
     void *geom;
     GXColor color;
+    u32 skin = Port_NitroShape(attach->look);   /* port */
 
     info = GETP(attach->info);
     geom = PTR(info->visual);
     if (info->colorKeys.count != 0) {
         color = attach->color.color;
+        Port_NitroColor(attach->look, 0, &color);   /* port */
         Gfx_SetBaseColor(&color);
         Gfx_EnableState(0x10);
     }
     attach->scale.v.w = 1.0f;
     Gfx_DrawGeometry_QuaternionScalePos(HND(geom), HND(&attach->base.quat), HND(&attach->scale.v), HND(&attach->base.pos));
     Gfx_DisableState(0x10);
+    g_gxSkin = skin;
 }
 
 /* Attach geometry: colour and scale keys, and the spin. */
@@ -301,7 +311,7 @@ void RadarBlip_Draw(struct RadarBlip *blip) {
             barPos = screen;
             barPos.y -= 12.0f;
             barPos.x -= 12.0f;
-            if (GETP(blip->data)->showBar && !g_pauseState) {
+            if (GETP(blip->data)->showBar && !g_pauseState && !Port_CutsceneHolds()) {   /* port: nor in a cutscene */
                 barWidth = 24.0f;
                 width = barWidth * blip->health;
                 if (width > barWidth) {

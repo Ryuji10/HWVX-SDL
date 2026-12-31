@@ -8,6 +8,7 @@
 #include "CarA.h"
 #include "World.h"
 #include "Trigger.h"
+#include "Port_Cutscene.h"
 
 
 s8 TriggerSoundSeqQueueEnd(void) {
@@ -450,7 +451,7 @@ void Trigger_Heartbeat(void) {
     u32 actions;
     Trigger *trigger;
 
-    if (!TAC_PAUSED) {
+    if (!TAC_PAUSED && !Port_CutsceneWaits()) {     /* port: or they wait for a cutscene */
         for (type = 0; type < TRIGGER_NUM_TYPES; type++) {
             if (TRIGGER_STAT_EVENT(&TRIGGER_STATS[type])) {
                 continue;

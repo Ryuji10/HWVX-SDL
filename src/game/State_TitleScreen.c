@@ -1,4 +1,5 @@
 #include "common.h"
+#include "Port_Cutscene.h"
 
 int Port_StartTitle(void *script);   /* Port_Start.c */
 void Port_StartTitleLate(void);
@@ -50,6 +51,7 @@ s32 StateTitleScreen_Init(s32 prevState) {
     Gfx_EndScene();
     Gfx_FlipBuffers();
     GameSettings_ResetGame();
+    Port_CutscenesForget();     /* port */
     ShowStats_Init();
     Gfx_TextureManager_Init();
     StateGameManager_RefreshMCPTextures();

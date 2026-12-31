@@ -441,6 +441,9 @@ static void RunAux(AXAuxCallback cb, void *ctx, float *bus, float *out) {
     }
 }
 
+void Port_WeatherMix(float *out, int n);
+void Port_PiecesMix(float *out, int n);
+
 static void RunAXFrame(float *out) {
     static float auxA[AX_FRAME_SAMPLES * 2], auxB[AX_FRAME_SAMPLES * 2];
     int i;
@@ -459,6 +462,8 @@ static void RunAXFrame(float *out) {
     RunAux(s_auxA, s_auxACtx, auxA, out);
     RunAux(s_auxB, s_auxBCtx, auxB, out);
     PortStream_Mix(out, AX_FRAME_SAMPLES);   /* a mod's streamed song (musicstream.c) */
+    Port_WeatherMix(out, AX_FRAME_SAMPLES);  /* rain and wind (game/Port_Weather.c) */
+    Port_PiecesMix(out, AX_FRAME_SAMPLES);   /* a level's own pickups (game/Port_Pieces.c) */
     for (i = 0; i < AX_FRAME_SAMPLES * 2; i++) {
         out[i] = SDL_clamp(out[i], -1.0f, 1.0f);
     }

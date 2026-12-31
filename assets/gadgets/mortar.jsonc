@@ -1,0 +1,41 @@
+// A gadget made with HWVX Editor. What each line does: src/game/Port_Gadgets.c in the port's source.
+{
+  "format_version": 1,
+  "name": "Hopper Mortar",
+  "kind": "mortar",
+  "model": "mortar.glb",
+  "icon": "mortar-icon.png",
+  "picture": "mortar.png",
+  "scale": 5.1,
+  "turn": 0,
+  "place": [0, 0, 0],
+  "shots": 5,
+  "max_shots": 10,
+  "reload": 1.1,
+  "kick": 1.2,
+  "fire": {
+    "from": "Muzzle",
+    "count": 1,
+    "speed": 300,
+    "life": 1.9,
+    "drop": 230,
+    "bounce": true,
+    "near": 16,
+    "damage": 40,
+    "weight": 1,
+    "model": "grenade",
+    "size": 1,
+    "stretch": 1,
+    "glow": [120, 255, 90],
+    "flash": 1.2,
+    "smoke": 1.2,
+    "blast": { "size": 75, "damage": 70, "push": 650 }
+  },
+  "hit_sound": { "file": "fx/boom.wav", "volume": 0.95, "far": 1200 },
+  "rivals": { "near": 20, "far": 250, "angle": 15 },
+  "sounds": [
+    { "clip": "fire", "at": 0.0, "file": "fx/thump.wav", "volume": 0.9, "far": 700 },
+    { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300 },
+    { "clip": "stow", "at": 0, "file": "fx/in.wav", "volume": 0.5, "far": 300 }
+  ]
+}

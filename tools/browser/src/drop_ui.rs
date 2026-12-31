@@ -24,7 +24,14 @@ pub(crate) struct DropState {
     /// the ones of `list` that had something to ask
     asked: std::collections::HashSet<usize>,
     error: Option<String>,
+    /// a gadget's file, opened once it is there
+    next: Option<PathBuf>,
     working: Option<Receiver<Result<(install::Undo, Vec<String>), String>>>,
+}
+
+/// The file a gadget dropped becomes.
+fn writes_to(d: &Dropped, root: Option<&Path>) -> Option<PathBuf> {
+    install::plan(d, root?).ok()?.into_iter().find_map(|w| if let install::Write::Gadget { to, .. } = w { Some(to) } else { None })
 }
 
 /// What a drop did, in a word or two: "Flames for the Sho-Stopper".
@@ -40,6 +47,14 @@ fn said(d: &Dropped) -> String {
         Use::Engine { car, rev, rpm } => format!("an engine sound for the {} ({} {rpm})", art::car_name(*car), rev.word()),
         Use::Music { song } => format!("{} as {}", file(), content_music::song_for(song).map_or(song.clone(), |s| s.label)),
         Use::Collectibles => "the hidden pickups list".into(),
+        Use::Shop => "the shop's list".into(),
+        Use::Rim { name } => format!("the rim {name}"),
+        Use::Topper { name } => format!("the topper {name}"),
+        Use::Scenery { name } => format!("{name} for your levels"),
+        Use::Gadget { name, .. } => format!("the gadget {name}"),
+        Use::GadgetFile => format!("the {}", d.note),
+        Use::Nitro { name } => format!("the nitro look {name}"),
+        Use::Car { name, .. } => format!("the car {name}"),
         Use::Mod => format!("the mod {}", if d.path.is_file() && !d.note.is_empty() { d.note.clone() } else { file() }),
         _ => file(),
     }
@@ -154,8 +169,8 @@ impl Browser {
 
     /// Where `d` goes in `root`; a shipped folder takes only what the game reads there.
     fn plan_of(&self, d: &Dropped, root: &Path) -> Result<Vec<install::Write>, String> {
-        if self.shell.ship && matches!(d.usage, Use::MenuPicture { .. } | Use::Texture { .. } | Use::TexturePack { .. } | Use::Music { .. } | Use::Mod) {
-            return Err("a build to share takes skins, levels, engine sounds and hidden pickups: put this in My game".into());
+        if self.shell.ship && matches!(d.usage, Use::MenuPicture { .. } | Use::Texture { .. } | Use::TexturePack { .. } | Use::Music { .. } | Use::Mod | Use::Car { .. }) {
+            return Err("a build to share takes skins, rims, levels, engine sounds, hidden pickups and the shop: put this in My game".into());
         }
         install::plan(d, root)
     }
@@ -197,12 +212,17 @@ impl Browser {
         });
         // (what it put on: shown on the car once it is there)
         if let Some((car, skin)) = l.iter().rev().find_map(|d| match &d.usage {
-            Use::Paint { car, skin, .. } | Use::Colours { car, skin } => Some((*car, skin.clone())),
+            Use::Paint { car, skin, .. } | Use::Colours { car, skin } if *car < art::num_cars() => Some((*car, skin.clone())), // (an own car isn't shown here)
             _ => None,
         }) {
             self.mine.wear_next = Some((car, skin));
         }
         self.drop.working = Some(rx);
+        // (a gadget alone: its numbers next)
+        self.drop.next = match &l[..] {
+            [Dropped { usage: Use::Gadget { name, .. }, .. }] => writes_to(&l[0], self.shell.own_dir.as_deref()).filter(|_| !name.is_empty()),
+            _ => None,
+        };
     }
 
     fn drop_done(&mut self, u: install::Undo, what: Vec<String>) {
@@ -215,6 +235,11 @@ impl Browser {
             self.toast_done(u);
         }
         self.mine.refresh();
+        self.version_note();
+        if let Some(f) = self.drop.next.take() {
+            self.go(Page::Game);
+            self.gadget_open(&f);
+        }
         if let Some((car, skin)) = self.mine.wear_next.take() {
             // the car, wearing it
             self.mine.car = car;
@@ -361,7 +386,7 @@ fn one_dropped(ui: &mut egui::Ui, i: usize, d: &mut Dropped, thumb: Option<&egui
                 None => {
                     let icon = match d.usage {
                         Use::Engine { .. } | Use::Music { .. } => "🎵",
-                        Use::Mod | Use::OpenMod => "📦",
+                        Use::Mod | Use::OpenMod | Use::Car { .. } | Use::Rim { .. } | Use::Topper { .. } | Use::Scenery { .. } | Use::Gadget { .. } | Use::GadgetFile | Use::Nitro { .. } => "📦",
                         _ => "📄",
                     };
                     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(26.0), Color32::GRAY);
@@ -382,8 +407,12 @@ fn one_dropped(ui: &mut egui::Ui, i: usize, d: &mut Dropped, thumb: Option<&egui
 }
 
 pub(crate) fn car_picker(ui: &mut egui::Ui, id: &str, car: &mut usize) {
-    egui::ComboBox::from_id_salt(id).selected_text(if *car < art::num_cars() { art::car_name(*car) } else { "pick a car" }).height(360.0).width(150.0).show_ui(ui, |ui| {
-        let mut all: Vec<usize> = (0..art::num_cars()).collect();
+    car_picker_of(ui, id, car, (0..art::num_cars()).collect());
+}
+
+/// The same, of these cars.
+fn car_picker_of(ui: &mut egui::Ui, id: &str, car: &mut usize, mut all: Vec<usize>) {
+    egui::ComboBox::from_id_salt(id).selected_text(if art::is_car(*car) { art::car_name(*car) } else { "pick a car" }).height(360.0).width(150.0).show_ui(ui, |ui| {
         all.sort_by_key(|c| art::car_name(*c));
         for c in all {
             ui.selectable_value(car, c, art::car_name(c));
@@ -426,18 +455,18 @@ fn usage_fields(ui: &mut egui::Ui, d: &mut Dropped, art: Option<&art::CarArt>) {
             Use::Paint { car, skin, texture } => {
                 ui.label("for the");
                 let was = *car;
-                car_picker(ui, "car", car);
+                car_picker_of(ui, "car", car, art::all_cars());
                 if *car != was
-                    && let Some(t) = art.and_then(|a| a.body(*car))
+                    && let Some(t) = art::own_car(*car).map(|c| c.body).or_else(|| art.and_then(|a| a.body(*car)).map(|t| t.number))
                 {
-                    *texture = t.number;
+                    *texture = t;
                 }
                 ui.label("named");
                 name_box(ui, skin, "the skin's name");
-                let numbers: Vec<u32> = art.map(|a| a.of(*car).map(|t| t.number).collect()).unwrap_or_default();
+                let numbers: Vec<u32> = art::own_car(*car).map_or_else(|| art.map(|a| a.of(*car).map(|t| t.number).collect()).unwrap_or_default(), |c| (0..c.pictures).collect());
                 if numbers.len() > 1 {
                     ui.label("on");
-                    let body = art.and_then(|a| a.body(*car)).map(|t| t.number);
+                    let body = art::own_car(*car).map(|c| c.body).or_else(|| art.and_then(|a| a.body(*car)).map(|t| t.number));
                     let what = |n: u32| if Some(n) == body { format!("its body ({n})") } else { format!("texture {n}") };
                     egui::ComboBox::from_id_salt("texture").selected_text(what(*texture)).show_ui(ui, |ui| {
                         for n in numbers {
@@ -448,7 +477,7 @@ fn usage_fields(ui: &mut egui::Ui, d: &mut Dropped, art: Option<&art::CarArt>) {
             }
             Use::Colours { car, skin } | Use::SkinPicture { car, skin } => {
                 ui.label("for the");
-                car_picker(ui, "car", car);
+                car_picker_of(ui, "car", car, art::all_cars());
                 ui.label("named");
                 name_box(ui, skin, "the skin's name");
             }
@@ -482,6 +511,22 @@ fn usage_fields(ui: &mut egui::Ui, d: &mut Dropped, art: Option<&art::CarArt>) {
             Use::Music { song } => {
                 ui.label("instead of");
                 song_picker(ui, song);
+            }
+            Use::Rim { name } | Use::Topper { name } | Use::Scenery { name } | Use::Nitro { name } => {
+                ui.label("named");
+                name_box(ui, name, "its name");
+            }
+            Use::Gadget { name, kind } => {
+                ui.label("named");
+                name_box(ui, name, "the gadget's name");
+                ui.label("that is a");
+                crate::gadget_ui::kind_picker(ui, kind);
+            }
+            Use::Car { name, base } => {
+                ui.label("named");
+                name_box(ui, name, "the car's name");
+                ui.label("that drives like the");
+                car_picker_of(ui, "car", base, (0..hwvx_browser::cars::RETAIL.len()).collect()); // (a mod's car can be made from these, not from the prototype's)
             }
             _ => {}
         }

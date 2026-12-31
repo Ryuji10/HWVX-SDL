@@ -1,0 +1,14 @@
+// Gold stars.
+{
+    "flame": {
+        "colors": ["#ff9600", "#ffdc50", "#fffae0"],
+        "picture": "Star.png",
+        "recolor": true,
+        "size": 2
+    },
+    "trail": {
+        "colors": ["#ff9600", "#ffdc50", "#fffae0"],
+        "picture": "Star Trail.png",
+        "recolor": true
+    }
+}

@@ -1,0 +1,9 @@
+// Pink outside, violet inside; the trail the other way around.
+{
+    "flame": {
+        "colors": ["#ff00b4", "#6a3cff", "#c8f4ff"]
+    },
+    "trail": {
+        "colors": ["#1450ff", "#ff28c8", "#ffffff"]
+    }
+}

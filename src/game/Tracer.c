@@ -1,5 +1,6 @@
 #include "common.h"
 #include "ThingManager.h"
+#include "Port_Nitro.h"
 #include "Port_BattleAI.h"     /* EXPERIMENT: the trails follow the car count */
 
 /* A tracer's description in the data pack. */
@@ -25,7 +26,8 @@ _Static_assert(offsetof(TracerDef, frames) == 0x58, "TracerDef.frames");
 /* A tracer thing: a Thing driving one of the trails in tracers[]. */
 typedef struct TracerThing {
     Thing base;                 /* 0x00 */
-    u8 padAC[4];                /* 0xAC */
+    u16 look;                   /* 0xAC port: the nitro's (Port_Nitro.h) */
+    u8 padAE[2];                /* 0xAE */
     PTR32(TracerDef) def;       /* 0xB0 */
     u32 index;                  /* 0xB4 into tracers[] */
 } TracerThing;
@@ -74,6 +76,7 @@ s32 Tracer_Init(TracerThing *thing, TracerParams *data) {
     Tracer *tr;
 
     Thing_Init(thing, 0);
+    thing->look = Port_NitroTrail();    /* port */
     SETP(thing->def, GETP(data->def));
     thing->base.pos = data->pos;
     thing->index = Tracer_FindFree();
@@ -212,6 +215,8 @@ s32 Tracer_Move(TracerThing *thing) {
     colour2.reset = 1;
     ExtractColorKey(def->headColour, &colour, tr->colorTime);
     ExtractColorKey(def->tailColour, &colour2, tr->colorTime);
+    Port_NitroColor(thing->look, 1, (GXColor *)colour.c);       /* port */
+    Port_NitroColor(thing->look, 1, (GXColor *)colour2.c);
     tr->colorTime += g_iDeltaTimeMS;
     if (tr->texFrame != 0xFFFF) {
         tr->frameTime += g_iDeltaTimeMS;
@@ -291,7 +296,7 @@ void Tracer_Render(TracerThing *thing) {
     if (tracers[idx].active != 0 && tracers[idx].numPoints > 1) {
         p = GETP(tracers[idx].head);
         n = 0;
-        tri = Gfx_Begin_GroupTriShaded(tracers[idx].texFrame, tracers[idx].shadeArg, 0);
+        tri = Gfx_Begin_GroupTriShaded(Port_NitroTexture(thing->look, 1, tracers[idx].texFrame), tracers[idx].shadeArg, 0);
         for (i = 0; i < (tracers[idx].numPoints == 15 ? tracers[idx].numPoints - 2 : tracers[idx].numPoints - 1); i++) {
             tri[0].color[0][0] = p->color[0];
             tri[0].color[0][1] = p->color[1];

@@ -201,6 +201,8 @@ impl TestDrive {
                 None => p.start.clone(),
             })
             .env("HWVX_TESTDRIVE", "1")
+            // the way driven, to make a route of it (driven.rs)
+            .env("HWVX_RECORD_ROUTE", crate::driven::file(&o.scratch))
             .env("HWVX_NO_MOVIE", "1")
             .env("HWVX_NO_DIALOG", "1")
             // the converted packs, kept for the next test drive (the editor's own cache)

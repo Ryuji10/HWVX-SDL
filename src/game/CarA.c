@@ -1,5 +1,6 @@
 #include "CarA.h"
 #include "Port_Collect.h"
+#include "Port_Shop.h"
 #include "Port_OwnLevels.h"
 #include "Port_CarEngine.h"
 #include "AI.h"
@@ -9,6 +10,9 @@
 #include "WildCard.h"
 #include "Port_Proto.h"
 #include "Port_Reflect.h"
+#include "Port_Nitro.h"
+#include "Port_Rims.h"
+#include "Port_Toppers.h"
 #include "Port_Skins.h"
 
 
@@ -258,6 +262,11 @@ static void Port_CarLog(CarA *car) {
     Port_Log("carlog%s: mode %u gear %u rpm %.0f wheel %.1f speed %.1f steer %.3f turbo %d flags %x pos %.0f %.0f %.0f",
              human ? "" : " ai", car->driveMode, car->curveTableIdx, car->rpm, car->gradeOrReverse, MagnitudeVector(&car->base.vel),
              car->steerAngle, car->turboTime, car->transmissionFlags, car->base.pos.x, car->base.pos.y, car->base.pos.z);
+    if (!human) {
+        extern void Port_AICarLog(void *player);
+
+        Port_AICarLog(GETP(car->base.player));
+    }
 }
 
 /* port: --show-position / HWVX_POSHUD=1 (port/hud.c): a human car's position, heading
@@ -922,7 +931,9 @@ s32 CarA_PreMove(void *thing) {
                     THING_VFN(GETP(CARA_PLAYER(car)->vehicle), THING_V_DYNAMIC_COLLIDE_IMPACT, void (*)(void *, void *, s32, f32))(GETP(CARA_PLAYER(car)->vehicle), &fx, 0, 280.0f);
                 }
                 if (GETP(car->vehicleIface)->numSlaves > 1) {
+                    Port_NitroBegin(car);   /* port: in the looks its player picked */
                     MotionState_InitAllSlavesNow(&car->motionState, &CarA_SlaveSet(car, 1)->list, 1);
+                    Port_NitroEnd();
                 }
             }
             car->turboCooldown -= g_iDeltaTimeMS;
@@ -1215,6 +1226,7 @@ s32 CarA_Move(void *thing) {
     g_pSourcePlayer = GETP(car->base.player);
     MotionState_Heartbeat(&car->motionState, &g_identity, car);
     g_pSourcePlayer = NULL;
+    Port_ToppersMoved(car);     /* port */
     return 1;
 }
 
@@ -1226,6 +1238,17 @@ void CarA_SetSlavePlayers(CarA *car)
     for (slave = GETP(car->motionState.slaves); slave != NULL; slave = GETP(slave->next))
     {
         slave->player.h = car->base.player.h;
+    }
+}
+
+/* port: the topper its player picked (Port_Toppers.h) */
+static void CarA_DrawTopper(const Matrix4 *matrices) {
+    Matrix4 mtx __attribute__((aligned(16)));
+    Geometry *geom;
+    s32 k;
+
+    for (k = 0; Port_TopperPiece(k, matrices, &geom, &mtx); k++) {
+        Gfx_DrawGeometry(HND(geom), HND(&mtx));
     }
 }
 
@@ -1262,8 +1285,13 @@ void CarA_DrawReflection(void *thing) {
             u32 i;
             for (i = 0; i < ((MotionAnim *)GETP(car->motionState.model))->numRigid; i++) {
                 MotionPart *e = &GETP(((MotionAnim *)GETP(car->motionState.model))->rigid)[i];
-                Gfx_DrawGeometry(HND(GETP(e->geom)), HND(&matrices[e->mtxIndex]));
+                Geometry *drawn = Port_RimPart(i, GETP(e->geom));    /* port: the rims its player picked */
+
+                if (drawn != NULL) {
+                    Gfx_DrawGeometry(HND(drawn), HND(&matrices[e->mtxIndex]));
+                }
             }
+            CarA_DrawTopper(matrices);      /* port */
         }
         {
             u32 j;
@@ -1292,6 +1320,7 @@ void CarA_DrawReflection(void *thing) {
                 }
             }
         }
+        Port_NitroTurntable(car);   /* port: its flames and its trail, while they are picked */
         MotionState_DrawSlaves(&car->motionState, 0);
         mtx = *THING_MTX(&car->base);
         {
@@ -1318,8 +1347,13 @@ void CarA_DrawReflection(void *thing) {
             u32 i;
             for (i = 0; i < ((MotionAnim *)GETP(car->motionState.model))->numRigid; i++) {
                 MotionPart *e = &GETP(((MotionAnim *)GETP(car->motionState.model))->rigid)[i];
-                Gfx_DrawGeometry(HND(GETP(e->geom)), HND(&matrices[e->mtxIndex]));
+                Geometry *drawn = Port_RimPart(i, GETP(e->geom));    /* port: the rims its player picked */
+
+                if (drawn != NULL) {
+                    Gfx_DrawGeometry(HND(drawn), HND(&matrices[e->mtxIndex]));
+                }
             }
+            CarA_DrawTopper(matrices);      /* port */
         }
         {
             u32 j;
@@ -1379,8 +1413,13 @@ void CarA_DrawScript(CarA *car) {
     }
     for (i = 0; i < model->numRigid; i++) {
         MotionPart *e = &GETP(model->rigid)[i];
-        Gfx_DrawGeometry_MatrixNotCached(HND(GETP(e->geom)), HND(&matrices[e->mtxIndex]));
+        Geometry *drawn = Port_RimPart(i, GETP(e->geom));    /* port: the rims its player picked */
+
+        if (drawn != NULL) {
+            Gfx_DrawGeometry_MatrixNotCached(HND(drawn), HND(&matrices[e->mtxIndex]));
+        }
     }
+    CarA_DrawTopper(matrices);      /* port */
     list = GETP(GETP(GETP(GETP(car->vehicleIface)->modelRef)->data)->parts);
     if (list != NULL) {
         for (j = 0; j < list->count; j++) {
@@ -2225,6 +2264,7 @@ void CarA_DynamicCollideImpact(void *thing, void *collision, s32 damage, f32 imp
                 CARA_PLAYER(car)->flags &= ~0x40;
             }
         }
+        Port_GearsDisabled(car, other);     /* port: it leaves gold gears (Port_Gears.c) */
         if (!Player_IsHuman(GETP(car->base.player))) {
             exId = GETP(car->vehicleIface)->explosionThing;
             if (exId != 0) {
@@ -2416,6 +2456,9 @@ s8 CarA_ProcessItemPickup(CarA *car, void *thing) {
     if (Port_OnlinePickup(car, item)) {
         return 0;               /* port: online, its owner's machine decides */
     }
+    if (Port_GearsOwns(item)) {
+        return (s8)Port_GearsPicked(car, item);     /* port: a disabled car's gold gear (Port_Gears.c) */
+    }
     if (Port_CollectRefuses(car, item)) {
         return 0;               /* port: a hidden pickup is for the player alone */
     }
@@ -2557,4 +2600,4 @@ s32 CarA_Invalidate(CarA *car, u32 start, u32 end) {
         return 1;
     }
     return 0;
-}
+}

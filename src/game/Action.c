@@ -9,6 +9,7 @@
 #include "Trigger.h"
 #include "Nav.h"
 #include "Port_Level.h"
+#include "Port_Cutscene.h"
 
 /* The AI scripts of a vehicle record, one per difficulty (CarAInfo 0x90). */
 
@@ -100,6 +101,9 @@ void Action_Heartbeat(void) {
     extern s32 g_iDeltaTimeMS;
     u32 i;
 
+    if (Port_CutsceneWaits()) {
+        return;     /* port: they wait for a cutscene */
+    }
     for (i = 0; i < ACTION_QUEUE_SIZE; i++) {
         TriggerAction *action = ACTION_QUEUE[i];
         if (action != NULL && action->delay <= 0) {

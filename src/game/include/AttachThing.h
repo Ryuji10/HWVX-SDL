@@ -47,7 +47,8 @@ typedef struct AttachParams {
 
 typedef struct AttachThing {
     Thing base;                 /* 0x00 */
-    u8 padAC[4];                /* 0xAC */
+    u16 look;                   /* 0xAC port: the nitro's (Port_Nitro.h) */
+    u8 padAE[2];                /* 0xAE */
     f32 minDot;                 /* 0xB0 cos(cone angle) */
     PTR32(AttachInfo) info;     /* 0xB4 */
     s32 timer;                  /* 0xB8 corona: ms to the next occlusion ray */

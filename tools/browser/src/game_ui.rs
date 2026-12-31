@@ -385,6 +385,12 @@ impl Browser {
                     if of.is_empty() {
                         weak(ui, if known { "none yet" } else { "looking…" });
                     }
+                    if g == Group::Nitro && !self.shell.ship && ui.small_button("New nitro look...").on_hover_text("pick its colors").clicked() {
+                        self.nitro_open(None);
+                    }
+                    if g == Group::Pickups && ui.small_button("Shop prices...").on_hover_text("what the shop sells, and for how many gears").clicked() {
+                        self.shop_open();
+                    }
                 });
                 if of.is_empty() {
                     weak_small(ui, g.how().into());
@@ -454,8 +460,11 @@ impl Browser {
                                 if ui.add(main_button("Fix it").small()).on_hover_text("makes a .png of it; your picture stays too").clicked() {
                                     act = Some(Do::Convert);
                                 }
-                            } else if i.car.is_some() && i.group == Group::Skins && ui.small_button("Try on").clicked() {
+                            } else if i.car.is_some_and(|c| c < art::num_cars()) && i.group == Group::Skins && ui.small_button("Try on").clicked() {
                                 act = Some(Do::Wear);
+                            }
+                            if matches!(i.group, Group::Gadgets | Group::Nitro) && i.error.is_none() && ui.small_button("Change...").clicked() {
+                                act = Some(Do::Change);
                             }
                             if let Some(mut on) = i.on {
                                 if i.group == Group::Mods && ui.checkbox(&mut on, "on").changed() {
@@ -469,7 +478,7 @@ impl Browser {
                                     act = Some(Do::Show);
                                     ui.close();
                                 }
-                                if matches!(i.group, Group::Skins | Group::Packs) && ui.button("Rename…").clicked() {
+                                if matches!(i.group, Group::Skins | Group::Packs | Group::Rims | Group::Toppers | Group::Scenery | Group::Nitro) && ui.button("Rename…").clicked() {
                                     act = Some(Do::Rename);
                                     ui.close();
                                 }
@@ -518,6 +527,8 @@ impl Browser {
                 self.mine.refresh();
             }
             Do::TakeOut => self.take_out(i),
+            Do::Change if i.group == Group::Gadgets => self.gadget_open(&i.path),
+            Do::Change => self.nitro_open(Some(&i.path)),
             Do::Convert => {
                 let Some(root) = own else { return };
                 let trash = self.mine.new_trash(&self.pref_dir());
@@ -555,13 +566,22 @@ impl Browser {
         let cars: Vec<usize> = (0..art::num_cars()).filter(|c| find.is_empty() || art::plain(art::car_name(*c)).contains(&find)).collect();
         let mut skins = vec![0usize; art::num_cars()];
         for i in self.mine.list.iter().filter(|i| i.group == Group::Skins) {
-            if let Some(c) = i.car {
-                skins[c] += 1;
+            if let Some(n) = i.car.and_then(|c| skins.get_mut(c)) {
+                *n += 1;
             }
         }
+        // those of the player's own (mods with a model) after the game's
+        let own: Vec<Installed> = self.mine.list.iter().filter(|i| i.group == Group::Mods && i.car.is_some_and(|c| c >= art::num_cars()) && (find.is_empty() || art::plain(&i.title).contains(&find))).cloned().collect();
         let mut pick = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, 50.0, cars.len(), |ui, range| {
-            for &c in &cars[range] {
+        let mut open = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, 50.0, cars.len() + own.len(), |ui, range| {
+            for k in range {
+                let Some(&c) = cars.get(k) else {
+                    if self.own_car_row(ui, &own[k - cars.len()]) {
+                        open = Some(own[k - cars.len()].path.clone());
+                    }
+                    continue;
+                };
                 let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 50.0), egui::Sense::click());
                 let on = c == self.mine.car;
                 if on || r.hovered() {
@@ -590,6 +610,24 @@ impl Browser {
         if let Some(c) = pick {
             self.pick_car(c, None);
         }
+        if let Some(p) = open {
+            self.open_project(true, &p);
+        }
+    }
+
+    /// A car of the player's own in the list. True: opened, as the mod it is.
+    fn own_car_row(&self, ui: &mut egui::Ui, i: &Installed) -> bool {
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 50.0), egui::Sense::click());
+        if r.hovered() {
+            ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.inactive.weak_bg_fill);
+        }
+        let p = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::vec2(63.0, 42.0));
+        picture_in(ui, p, i.picture.as_ref().and_then(|p| self.mine.picture(p)), false);
+        let clip = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let x = p.max.x + 8.0;
+        clip.text(egui::pos2(x, rect.center().y - 8.0), egui::Align2::LEFT_CENTER, &i.title, egui::FontId::proportional(14.0), Color32::WHITE);
+        clip.text(egui::pos2(x, rect.center().y + 10.0), egui::Align2::LEFT_CENTER, "your own car", egui::FontId::proportional(11.5), shell::ACCENT);
+        r.on_hover_text("open it: how it drives, its name, its picture").clicked()
     }
 
     /// Down the right: the car's skins and sounds.
@@ -955,6 +993,7 @@ impl Browser {
 }
 
 enum Do {
+    Change,
     Wear,
     Show,
     Rename,

@@ -123,7 +123,9 @@ typedef struct ParticleSprite {
     f32 rate;                   /* 0x9C key playback speed */
     s32 frameTimer;             /* 0xA0 */
     f32 stepRemainder;          /* 0xA4 port: fraction of a ms carried between Moves */
-    u8 padA8[8];                /* 0xA8 */
+    u16 look;                   /* 0xA8 port: the nitro's (Port_Nitro.h), and what of it this is */
+    u8 bit;                     /* 0xAA */
+    u8 padAB[5];                /* 0xAB */
 } ParticleSprite;
 
 #define PARTICLE_GX_COUNT 0x280

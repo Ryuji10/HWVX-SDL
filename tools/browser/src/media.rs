@@ -162,8 +162,12 @@ pub fn write_png(path: &std::path::Path, width: u32, height: u32, rgba: &[u8]) -
 
 /// A PNG as RGBA8 (palettes, grey and RGB expanded): width, height, pixels.
 pub fn read_png(path: &std::path::Path) -> Result<(u32, u32, Vec<u8>), String> {
-    let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut dec = png::Decoder::new(std::io::BufReader::new(f));
+    png_from(std::io::BufReader::new(std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?))
+}
+
+/// The same, from anywhere.
+pub fn png_from(f: impl std::io::BufRead + std::io::Seek) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut dec = png::Decoder::new(f);
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut r = dec.read_info().map_err(|e| e.to_string())?;
     let mut buf = vec![0; r.output_buffer_size().ok_or("png: too big")?];

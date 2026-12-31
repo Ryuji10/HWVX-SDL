@@ -14,7 +14,9 @@
  * rack plays the weapon's phases through the state's prev* fields. */
 typedef struct WildCardSlot {
     MotionState motion;         /* 0x00 model: WeaponInfo.anim */
-    u8 pad38[8];                /* 0x38 */
+    f32 portTime;               /* 0x38 port: seconds into... */
+    u8 portClip;                /* 0x3C port: ...the clip a gadget of the port's own played last (Port_Gadgets.c) */
+    u8 pad3D[3];                /* 0x3D */
     s16 ammo;                   /* 0x40 */
     u16 unused42;               /* 0x42 */
     f32 scale;                  /* 0x44 pops up from 0 to 1 when selected */
@@ -27,9 +29,10 @@ typedef struct WildCardRack {
     u8 padAC[4];                /* 0xAC */
     WildCardSlot slots[WILDCARD_SLOTS]; /* 0xB0 */
     u8 cur;                     /* 0x470 selected slot */
-    u8 pad471;                  /* 0x471 */
+    u8 portNext;                /* 0x471 port: the slot + 1 that comes out once this one is put away, 0: none */
     u8 noFire;                  /* 0x472 */
-    u8 pad473[5];               /* 0x473 */
+    u8 pad473;                  /* 0x473 */
+    f32 portStow;               /* 0x474 port: seconds it has been going away */
     PTR32(Thing) target;        /* 0x478 */
     f32 targetTimer;            /* 0x47C -1: no target, > 0: keep it */
 } WildCardRack;

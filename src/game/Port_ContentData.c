@@ -50,6 +50,7 @@
 #include "Port_World.h"
 #include "Port_TexPack.h"
 #include "Port_OwnLevels.h"
+#include "Port_Gadgets.h"
 
 /* The archives whose packs are numbered as entries are: a car is the type-0
  * pack of its number in HW_Cars (the MCP's carsPack; the worlds' own
@@ -279,7 +280,8 @@ void Port_ContentInit(void) {
     TestExtra(PORT_CONTENT_CAR, "HWVX_TEST_EXTRA_CARS", "car", 3, "HWVX_TEST_EXTRA_CAR_THUMB");
     TestExtra(PORT_CONTENT_ITEM, "HWVX_TEST_EXTRA_ITEMS", "item", 0, "HWVX_TEST_EXTRA_ITEM_THUMB");
     TestExtraTracks();
-    Port_OwnLevelsInit();   /* the port's own challenges and arenas (Port_OwnLevels.h) */
+    Port_GadgetsInit();     /* the port's own gadgets (Port_Gadgets.h) */
+    Port_OwnLevelsInit();   /* and challenges and arenas (Port_OwnLevels.h), which can have them as pickups */
     Port_WorldRegister();   /* HWVX_WORLD: a custom world as a track (Port_World.h) */
     Port_ProtoInit();   /* the prototype's car pictures */
     Port_TexPackInit(); /* the texture pack chosen */
@@ -307,6 +309,12 @@ u32 Port_ContentItemPack(u32 n) {
         return n;
     }
     return s_archives[1].maxId + (n - base);
+}
+
+s32 Port_ContentItemOfPack(u32 pack) {
+    u32 base = Port_ContentBaseCount(PORT_CONTENT_ITEM), first = s_archives[1].maxId;
+
+    return first != 0 && pack >= first && pack - first + base < Port_ContentCount(PORT_CONTENT_ITEM) ? (s32)(pack - first + base) : -1;
 }
 
 u32 Port_ContentPackSource(const char *name, u32 type, u32 id, const char **source) {

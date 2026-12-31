@@ -5,10 +5,12 @@
 #ifndef GX_SKIN_H
 #define GX_SKIN_H
 
+#include "gx.h"
 #include "port.h"
 #include "gx_texmod.h"
 
 #define GX_MAX_SKINS 2048
+#define GX_NITRO_SKINS 128      /* past them, those of the nitro's looks (game/Port_Nitro.c) */
 
 /* The skin what is drawn now wears, 1 on; 0 none, which costs a draw nothing. */
 extern u32 g_gxSkin;
@@ -24,6 +26,13 @@ void GX_SkinUse(u8 slot);
  * released); NULL: everyone's. */
 void GX_SkinSet(u32 skin, void *image, int file, const GXTexMod *mod, void *owner);
 void GX_SkinClear(void *owner);
+/* A skin past GX_MAX_SKINS: every texture is drawn through mod in it (NULL: as it is; not copied). */
+void GX_SkinAll(u32 skin, const GXTexMod *mod);
+/* A texture object that is always drawn in a skin, whatever is worn: a copy of another. */
+void GX_TexObjSetSkin(GXTexObj *obj, u32 skin);
+static inline u32 GX_TexObjSkin(const GXTexObj *obj) {
+    return obj->dummy[3] >> 16;     /* over the wrap modes */
+}
 /* 1 if `skin` has something for the texture at `image`. */
 int GX_SkinFind(u32 skin, u32 image, int *file, const GXTexMod **mod);
 

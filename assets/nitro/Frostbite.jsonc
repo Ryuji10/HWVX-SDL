@@ -1,0 +1,12 @@
+// Ice blue, with cold smoke.
+{
+    "flame": {
+        "colors": ["#2a78c8", "#a8e8ff", "#ffffff"],
+        "picture": "Snowflake.png",
+        "size": 2.2,
+        "smoke": "#9fd8ff"
+    },
+    "trail": {
+        "colors": ["#2a78c8", "#a8e8ff", "#ffffff"]
+    }
+}

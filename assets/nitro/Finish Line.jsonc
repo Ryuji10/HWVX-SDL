@@ -1,0 +1,11 @@
+// The flag comes with you.
+{
+    "flame": {
+        "colors": ["#c8dcff", "#f0f4ff", "#ffffff"],
+        "picture": "Checker.png",
+        "size": 1.8
+    },
+    "trail": {
+        "picture": "Checker Trail.png"
+    }
+}

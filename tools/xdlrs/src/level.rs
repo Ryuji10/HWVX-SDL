@@ -33,7 +33,7 @@ pub const MODES: [(&str, u32, u32); 6] =
 pub const TRIGGER_MAX: [u32; 28] = [
     0, 0x28, 0x14, 0xA, 0x14, 0x14, 0xA, 0x28, 0xA, 0xA, 0xA, 0x3C, 0xA, 0xA, 0xA, 0x5, 0xA, 0xA, 0xA, 0x5, 0xA, 0xA, 0x5, 0x5, 0x5, 0xA, 0xA, 0x28,
 ];
-const PACK_ONLY: [&str; 4] = ["starts", "items", "fxPoints", "objectives"];
+const PACK_ONLY: [&str; 5] = ["starts", "items", "fxPoints", "objectives", "props"];
 
 fn lerr(m: impl Into<String>) -> Error {
     Error::level(m)
@@ -53,6 +53,29 @@ macro_rules! rx {
         static C: OnceLock<Regex> = OnceLock::new();
         re($s, &C)
     }};
+}
+
+/// A prop's template: a placed object of the base world.
+pub(crate) fn prop_template() -> &'static Regex {
+    static C: OnceLock<Regex> = OnceLock::new();
+    re(r"^base://[A-Za-z0-9_]+/world_0/(World/0/quads/(\d+)/contents/instances/(\d+))$", &C)
+}
+
+/// A prop's orientation as the game's quaternion (x, y, z, w): `rotY` its heading in radians, as
+/// a start's (forward is sin, 0, cos), then `tiltX` and `tiltZ` in degrees about its own axes.
+pub fn prop_quat(p: &Value) -> [f64; 4] {
+    let n = |k: &str| p.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let half = |a: f64| ((a / 2.0).sin(), (a / 2.0).cos());
+    let mul = |a: [f64; 4], b: [f64; 4]| {
+        [
+            a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+            a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+            a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+        ]
+    };
+    let ((sy, cy), (sx, cx), (sz, cz)) = (half(n("rotY")), half(n("tiltX").to_radians()), half(n("tiltZ").to_radians()));
+    mul(mul([0.0, sy, 0.0, cy], [sx, 0.0, 0.0, cx]), [0.0, 0.0, sz, cz])
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1416,6 +1439,33 @@ impl<'e> Compiler<'e> {
             let set = self.sets("QuadFxPoint", &f, &w)?;
             self.put("fxPoints", &n, g, json!({"from": from, "set": set}));
         }
+        for (n, pr) in ditems(&or_empty(dget(lv, "props")?))? {
+            let w = format!("{wh}/props/{n}");
+            let tmpl = s(pr.get("template").ok_or_else(|| pyerr("KeyError", "'template'"))?);
+            let Some(c) = prop_template().captures(&tmpl) else {
+                return Err(lerr(format!("{w}/template: a placed object of the world (World/0/quads/Q/contents/instances/N)")));
+            };
+            let from_path = c[1].to_string();
+            let q = s(pr.get("quad").ok_or_else(|| pyerr("KeyError", "'quad'"))?);
+            let g = self.group(&mut groups, &format!("World/0/quads/{q}/contents"), "QuadContents", "instances", &w)?;
+            let mut f = Map::new();
+            f.insert("pos".into(), pr.get("pos").cloned().ok_or_else(|| pyerr("KeyError", "'pos'"))?);
+            if let Some(d) = pr.get("drawDist") {
+                f.insert("drawDist".into(), d.clone());
+                f.insert("hasDrawDist".into(), json!(1));
+            }
+            if let Some(b) = pr.get("respawn") {
+                f.insert("respawn".into(), json!(truthy(b) as i32));
+            }
+            let from = base_steps(self.env, &from_path, &w)?;
+            let mut set = self.sets("QuadInstance", &f, &w)?;
+            let mut b = vec![];
+            for x in prop_quat(&pr) {
+                b.extend(f32b(x, false)?);
+            }
+            set.push(json!([0x10, graph::hexstr(&b)]));
+            self.put("props", &n, g, json!({"from": from, "set": set}));
+        }
         for (n, ob) in ditems(&or_empty(dget(lv, "objectives")?))? {
             let w = format!("{wh}/objectives/{n}");
             let kind = match ob.get("kind").and_then(Value::as_str).unwrap_or("none") {
@@ -1458,7 +1508,7 @@ impl<'e> Compiler<'e> {
 
     /// The level file, or None with self.errors.
     pub fn run(&mut self) -> Result<Option<Value>> {
-        let lv = read_jsonc(&self.proj.join("level.jsonc"))?;
+        let lv = crate::level_play::prepare(read_jsonc(&self.proj.join("level.jsonc"))?, self.base.as_ref());
         self.lv = lv.clone();
         let wh = "level.jsonc";
         for k in ["id", "name", "mode", "extends", "world"] {
@@ -1574,6 +1624,33 @@ impl<'e> Compiler<'e> {
                 let r = self.resolve(fx["template"].as_str().unwrap(), &format!("{w}/template"), &archive).map(|_| ());
                 self.catch_level(r)?;
             }
+        }
+        for (n, pr) in ditems(&or_empty(dget(&lv, "props")?))? {
+            let w = format!("{wh}/props/{n}");
+            let ok = pr.is_object()
+                && pr.get("pos").and_then(Value::as_array).is_some_and(|a| a.len() == 3 && a.iter().all(Value::is_number))
+                && pr.get("quad").is_some_and(is_int)
+                && pr.get("template").is_some_and(Value::is_string);
+            if !ok {
+                self.err(&w, "pos [x, y, z], quad and template (a placed object of the world to copy)");
+                continue;
+            }
+            let tmpl = pr["template"].as_str().unwrap();
+            if !prop_template().is_match(tmpl) {
+                self.err(&format!("{w}/template"), "a placed object of the world (World/0/quads/Q/contents/instances/N)");
+                continue;
+            }
+            if pr["quad"].as_i64().unwrap_or(-1) < 0 {
+                self.err(&w, "is outside the world: move it onto the track");
+                continue;
+            }
+            for k in ["rotY", "tiltX", "tiltZ", "drawDist"] {
+                if pr.get(k).is_some_and(|v| !v.is_number()) {
+                    self.err(&format!("{w}/{k}"), "a number");
+                }
+            }
+            let r = self.resolve(tmpl, &format!("{w}/template"), &archive).map(|_| ());
+            self.catch_level(r)?;
         }
         for (n, ob) in ditems(&or_empty(dget(&lv, "objectives")?))? {
             let w = format!("{wh}/objectives/{n}");
@@ -1748,6 +1825,59 @@ impl<'e> Compiler<'e> {
         out.insert("baseTriggers".into(), keep);
         if let Some(m) = lv.get("modeWorld").filter(|m| m.is_string()) {
             out.insert("modeWorld".into(), json!(m.as_str().unwrap().replace('/', "\\")));
+        }
+        // (said at the setting it is about: "daylight/haze: a number ..." is level.jsonc/daylight/haze)
+        let at = |e: &str| e.split_once(": ").map_or((wh.to_string(), e.to_string()), |(p, m)| (format!("{wh}/{p}"), m.to_string()));
+        match daylight(&lv) {
+            Ok(Some(d)) => {
+                if let Some(f) = d.get("sky").and_then(Value::as_str)
+                    && !self.proj.join(f).is_file()
+                {
+                    self.err(&format!("{wh}/daylight/sky"), format!("{f}: no such picture in the level's folder"));
+                }
+                out.insert("daylight".into(), d);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let (w, m) = at(&e);
+                self.err(&w, m);
+            }
+        }
+        for (k, v) in [("weather", weather(&lv)), ("lights", lights(&lv))] {
+            match v {
+                Ok(Some(v)) => {
+                    out.insert(k.into(), v);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let (w, m) = at(&e);
+                    self.err(&w, m);
+                }
+            }
+        }
+        // walls, roads and rivals, medals (level_play.rs)
+        let ids = self.parts.iter().filter(|p| p.kind == "variable" && p.data.len() > 2).filter_map(|p| Some((p.id.strip_prefix("level://variables/")?.strip_suffix("/to")?.to_string(), p.data[2] as i64)));
+        let (play, errors, warnings) = crate::level_play::play(&lv, &ids.collect(), self.base_starts()?.map_or(1, |b| b.len()));
+        for (k, v) in play {
+            if k == "pieces" {
+                for (n, p) in lv["pieces"].as_object().into_iter().flatten() {
+                    if let Some(f) = p["model"].as_str().filter(|f| !self.proj.join(f).is_file()) {
+                        self.err(&format!("{wh}/pieces/{n}/model"), format!("{f}: no such model in the level's folder"));
+                    }
+                }
+            }
+            out.insert(k.into(), v);
+        }
+        for e in errors {
+            let (w, m) = at(&e);
+            self.err(&w, m);
+        }
+        for w in warnings {
+            let (w, m) = at(&w);
+            self.warnings.push(format!("{w}: {m}"));
+        }
+        if let Some(n) = crate::level_play::needs(&out) {
+            out.insert("needs".into(), json!(n));
         }
         out.insert("parts".into(), Value::Array(parts));
         out.insert("patches".into(), Value::Array(self.patches.clone()));
@@ -2226,12 +2356,176 @@ pub fn compile_project_full(env: &Env, proj: &Path, base: Option<&Path>, skip: b
         }
         Err(e) => return Err(e),
     };
+    // (one with problems is no level: kept in the cache it would pass for a good one the next time)
+    let doc = doc.filter(|_| c.errors.is_empty());
     Ok((doc, c.errors, c.warnings))
 }
 
 pub fn compile_project(env: &Env, proj: &Path, base: Option<&Path>, skip: bool) -> Result<(Option<Value>, Vec<String>)> {
     let (d, e, _) = compile_project_full(env, proj, base, skip, None)?;
     Ok((d, e))
+}
+
+/// The times of day a level can be at (src/game/Port_Daylight.c s_looks): what the file says, and what it is called.
+pub const TIMES: [(&str, &str); 5] = [("dawn", "Dawn"), ("day", "Day"), ("sunset", "Sunset"), ("dusk", "Dusk"), ("night", "Night")];
+
+/// The moods of a world under the ground, which has no hours (s_moods).
+pub const MOODS: [(&str, &str); 6] =
+    [("powered", "Full power"), ("blackout", "Blackout"), ("alert", "Red alert"), ("toxic", "Toxic leak"), ("meltdown", "Meltdown"), ("neon", "Neon")];
+
+/// level.jsonc's `daylight`, checked, as the game reads it; None: the world's own.
+pub fn daylight(lv: &Value) -> std::result::Result<Option<Value>, String> {
+    let Some(d) = lv.get("daylight").filter(|d| !d.is_null()) else { return Ok(None) };
+    let known = |t: &str| t == "own" || TIMES.iter().chain(MOODS.iter()).any(|(k, _)| *k == t);
+    let names = || TIMES.iter().chain(MOODS.iter()).map(|(k, _)| *k).collect::<Vec<_>>().join(", ");
+    let (time, o) = match d {
+        Value::String(t) => (t.clone(), Map::new()),
+        Value::Object(o) => (o.get("time").and_then(Value::as_str).unwrap_or("").to_string(), o.clone()),
+        _ => return Err("daylight: a time's name or an object".into()),
+    };
+    if !known(&time) {
+        return Err(format!("daylight: {}: own, {}", if time.is_empty() { "no time".to_string() } else { time }, names()));
+    }
+    for (k, v) in &o {
+        let range = match k.as_str() {
+            "time" => continue,
+            "brightness" => (0.3, 2.0),
+            "haze" => (0.0, 4.0),
+            "turn" => (-360.0, 360.0),
+            "sky" => {
+                let f = v.as_str().unwrap_or("");
+                let ext = f.rsplit('.').next().unwrap_or("").to_lowercase();
+                let safe = rx!(r"^[A-Za-z0-9_][A-Za-z0-9_ ./-]*$").is_match(f) && !f.split('/').any(|p| p == "..");
+                if !safe || !matches!(ext.as_str(), "png" | "jpg" | "jpeg") {
+                    return Err("daylight/sky: a PNG or JPEG picture in the level's folder".into());
+                }
+                continue;
+            }
+            _ => return Err(format!("daylight/{k}: time, brightness, haze, turn or sky")),
+        };
+        if !v.as_f64().is_some_and(|x| x >= range.0 && x <= range.1) {
+            return Err(format!("daylight/{k}: a number from {} to {}", range.0, range.1));
+        }
+    }
+    if time == "own" {
+        return Ok(None);
+    }
+    let mut out = o;
+    out.insert("time".into(), json!(time));
+    Ok(Some(Value::Object(out)))
+}
+
+/// What can fall or blow in a level with a sky (src/game/Port_Weather.c s_kinds).
+pub const WEATHERS: [(&str, &str); 5] = [("rain", "Rain"), ("snow", "Snow"), ("blizzard", "Blizzard"), ("sandstorm", "Sandstorm"), ("smog", "Smog")];
+
+/// level.jsonc's `weather`, checked, as the game reads it; None: none.
+pub fn weather(lv: &Value) -> std::result::Result<Option<Value>, String> {
+    let Some(w) = lv.get("weather").filter(|w| !w.is_null()) else { return Ok(None) };
+    let mut o = match w {
+        Value::String(k) => Map::from_iter([("kind".to_string(), json!(k))]),
+        Value::Object(o) => o.clone(),
+        _ => return Err("weather: a kind's name or an object".into()),
+    };
+    let kind = o.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+    if kind != "none" && !WEATHERS.iter().any(|(k, _)| *k == kind) {
+        let names = WEATHERS.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ");
+        return Err(format!("weather: {}: none, {names}", if kind.is_empty() { "no kind".to_string() } else { kind }));
+    }
+    for (k, v) in &o {
+        let range = match k.as_str() {
+            "kind" => continue,
+            "strength" => (0.2, 2.0),
+            "from" => (-360.0, 360.0),
+            _ => return Err(format!("weather/{k}: kind, strength or from")),
+        };
+        if !v.as_f64().is_some_and(|x| x >= range.0 && x <= range.1) {
+            return Err(format!("weather/{k}: a number from {} to {}", range.0, range.1));
+        }
+    }
+    if kind == "none" {
+        return Ok(None);
+    }
+    o.insert("kind".into(), json!(kind));
+    Ok(Some(Value::Object(o)))
+}
+
+/// The most lights of its own a level can have (Port_Daylight.c ReadLights).
+pub const MAX_LIGHTS: usize = 512;
+
+/// level.jsonc's `lights` (by name), checked, as the list the game reads; None: none.
+pub fn lights(lv: &Value) -> std::result::Result<Option<Value>, String> {
+    let Some(l) = lv.get("lights").filter(|l| !l.is_null()) else { return Ok(None) };
+    let Some(o) = l.as_object() else { return Err("lights: an object, name: {pos, color, reach, strength, glow}".into()) };
+    if o.len() > MAX_LIGHTS {
+        return Err(format!("lights: {} of them, {MAX_LIGHTS} at most", o.len()));
+    }
+    let mut out = vec![];
+    for (n, v) in o {
+        let w = format!("lights/{n}");
+        let Some(v) = v.as_object() else { return Err(format!("{w}: an object with pos")) };
+        let pos = v.get("pos").and_then(Value::as_array).filter(|p| p.len() == 3 && p.iter().all(Value::is_number));
+        if pos.is_none() {
+            return Err(format!("{w}/pos: [x, y, z]"));
+        }
+        for (k, x) in v {
+            let ok = match k.as_str() {
+                "pos" => true,
+                "color" => x.as_str().is_some_and(|c| rx!(r"^#[0-9A-Fa-f]{6}$").is_match(c)),
+                "reach" => x.as_f64().is_some_and(|x| (20.0..=1000.0).contains(&x)),
+                "strength" => x.as_f64().is_some_and(|x| (0.0..=4.0).contains(&x)),
+                "glow" => x.is_boolean(),
+                _ => return Err(format!("{w}/{k}: pos, color, reach, strength or glow")),
+            };
+            if !ok {
+                let what = match k.as_str() {
+                    "color" => "\"#rrggbb\"",
+                    "reach" => "a number from 20 to 1000",
+                    "strength" => "a number from 0 to 4",
+                    _ => "true or false",
+                };
+                return Err(format!("{w}/{k}: {what}"));
+            }
+        }
+        out.push(Value::Object(v.clone()));
+    }
+    Ok((!out.is_empty()).then_some(Value::Array(out)))
+}
+
+/// The files of the level's own that the compiled one names (a sky, models), in the level's folder; what they are.
+pub fn own_files(doc: &Value) -> Vec<(String, &'static str)> {
+    let mut out = vec![];
+    if let Some(f) = doc.get("daylight").and_then(|d| d.get("sky")).and_then(Value::as_str) {
+        out.push((f.to_string(), "picture"));
+    }
+    let all: Vec<&Value> = match doc.get("pieces") {
+        Some(Value::Array(l)) => l.iter().collect(),
+        Some(Value::Object(o)) => o.values().collect(), // (the level as it is written)
+        _ => vec![],
+    };
+    for f in all.iter().filter_map(|p| p["model"].as_str()) {
+        if !out.iter().any(|(o, _)| o == f) {
+            out.push((f.to_string(), "model"));
+        }
+    }
+    out
+}
+
+/// They, beside its compiled file (`dir`), where the game looks for them.
+pub fn bring_files(proj: &Path, doc: &Value, dir: &Path) -> Result<()> {
+    let stamp = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.len(), m.modified().ok()));
+    for (f, what) in own_files(doc) {
+        let (from, to) = (proj.join(&f), dir.join(&f));
+        let (a, b) = (stamp(&from), stamp(&to));
+        let Some(a) = a else { return Err(lerr(format!("level.jsonc: {f}: no such {what} in the level's folder"))) };
+        if from == to || b.is_some_and(|b| b.0 == a.0 && b.1 >= a.1) {
+            continue;
+        }
+        if let Some(p) = to.parent() {
+            std::fs::create_dir_all(p).map_err(|e| Error::io(format!("{}: {e}", p.display())))?;
+        }
+        std::fs::copy(&from, &to).map_err(|e| Error::io(format!("{}: {e}", to.display())))?;
+    }
+    Ok(())
 }
 
 /// (doc, errors, cached): the level file at out, compiled again only when a source changed.
@@ -2241,6 +2535,7 @@ pub fn compile_cached(env: &Env, proj: &Path, out: &Path, base: Option<&Path>, s
         && let Ok(old) = jsonc::parse(&t)
         && old.get("sourceHash").and_then(Value::as_str) == Some(key.as_str())
     {
+        bring_files(proj, &old, out.parent().unwrap_or(Path::new(".")))?;
         return Ok((Some(old), vec![], true));
     }
     let (doc, errors) = compile_project(env, proj, base, skip)?;
@@ -2250,6 +2545,7 @@ pub fn compile_cached(env: &Env, proj: &Path, out: &Path, base: Option<&Path>, s
     });
     if let Some(d) = &doc {
         write_json(out, d)?;
+        bring_files(proj, d, out.parent().unwrap_or(Path::new(".")))?;
     }
     Ok((doc, errors, false))
 }
@@ -2704,6 +3000,11 @@ pub fn ai_start(f: &mut Map<String, Value>) -> Result<()> {
     f.insert("port".into(), crate::decode::int_value(port));
     if port > 4 {
         f.entry("dynamic").or_insert(json!(0));
+        // any car of the game's, unless it says which (the player's start it is a copy of has one or two to pick from)
+        f.entry("vehicle").or_insert(json!(0xFFFF_FFFFu32));
+        f.entry("maxVehicle").or_insert(json!(32));
+        f.entry("nearDist").or_insert(json!(500.0));
+        f.entry("farDist").or_insert(json!(1000.0));
     }
     Ok(())
 }
@@ -2788,6 +3089,12 @@ pub fn testdrive(env: &Env, proj: &Path, scratch: &Path, o: &DriveOpts) -> Resul
         track.insert("unlocked".into(), json!(true));
         if let Some(p) = &pack {
             track.insert("worldPack".into(), json!(format!("worlds/{}", p.file_name().unwrap().to_string_lossy())));
+            // (a world pack has no place for it: the track says it, and its sky is beside the mod's level.json)
+            for k in ["daylight", "weather", "lights", "walls", "pieces", "roads", "routes", "rivals", "medals", "cutscenes"] {
+                if let Some(d) = doc.get(k) {
+                    track.insert(k.into(), d.clone());
+                }
+            }
         } else {
             track.insert("world".into(), doc["world"].clone());
             track.insert("level".into(), json!("level.json"));
@@ -2826,12 +3133,14 @@ pub fn make_mod(proj: &Path, out: &Path, doc: &Value) -> Result<PathBuf> {
     let id = s(&lv["id"]);
     let name = rx!(r"[^a-z0-9]+").replace_all(id.get("uid://".len()..).unwrap_or(""), "-").to_string();
     write_json(&out.join("level").join(format!("{name}.json")), doc)?;
+    bring_files(proj, doc, &out.join("level"))?;
     let src = out.join("level").join(format!("{name}-src"));
     if src.exists() {
         std::fs::remove_dir_all(&src).map_err(|e| Error::io(format!("{}: {e}", src.display())))?;
     }
     std::fs::create_dir_all(&src).map_err(|e| Error::io(format!("{}: {e}", src.display())))?;
     copy2(&proj.join("level.jsonc"), &src.join("level.jsonc"))?;
+    bring_files(proj, doc, &src)?;
     if proj.join("triggers").is_dir() {
         copytree(&proj.join("triggers"), &src.join("triggers"))?;
     }
@@ -2865,6 +3174,9 @@ pub fn make_mod(proj: &Path, out: &Path, doc: &Value) -> Result<PathBuf> {
         "description".into(),
         lv.get("description").cloned().unwrap_or_else(|| json!(format!("A {} level: {}", s(&lv["mode"]), s(&lv["name"])))),
     );
+    if let Some(n) = doc.get("needs") {
+        m.insert("needs".into(), n.clone());
+    }
     m.insert("tracks".into(), Value::Object(tracks));
     graph::write_text(&out.join("mod.jsonc"), &format!("// made by tools/xdl_level.py mod\n{}\n", py::dumps_indent(&Value::Object(m), 2, false)))?;
     Ok(out.to_path_buf())
@@ -3027,6 +3339,57 @@ mod tests {
         for (m, id) in [("joyride,car=9", "uid://a"), ("joyride=x", "uid://a"), ("joyride", "uid://a,car=9"), ("joyride", "uid://a=b"), ("joyride", "")] {
             let e = start_string(m, id, None);
             assert!(e.is_err(), "{m} {id}");
+        }
+    }
+
+    #[test]
+    fn a_props_heading_is_a_starts() {
+        // turned to rotY, the model's front (z) points where a start with that rotY faces
+        for r in [0.0f64, 0.5, -2.4, 3.1416] {
+            let [x, y, z, w] = prop_quat(&json!({"rotY": r}));
+            let front = [2.0 * (x * z + w * y), 1.0 - 2.0 * (x * x + y * y)];
+            assert!((front[0] - r.sin()).abs() < 1e-9 && (front[1] - r.cos()).abs() < 1e-9, "{r}: {front:?}");
+        }
+        let q = prop_quat(&json!({"rotY": 1.0, "tiltX": 30, "tiltZ": -80}));
+        assert!((q.iter().map(|a| a * a).sum::<f64>() - 1.0).abs() < 1e-9);
+        assert!(prop_template().is_match("base://world1/world_0/World/0/quads/4/contents/instances/56"));
+        assert!(!prop_template().is_match("base://world1/world_0/World/0/quads/4/contents/items/56"));
+    }
+
+    #[test]
+    fn daylight_checked() {
+        let f = |d: Value| daylight(&json!({"daylight": d}));
+        assert_eq!(daylight(&json!({})), Ok(None));
+        assert_eq!(f(json!("own")), Ok(None));
+        assert_eq!(f(json!("night")), Ok(Some(json!({"time": "night"}))));
+        assert_eq!(f(json!({"time": "neon", "haze": 2})), Ok(Some(json!({"time": "neon", "haze": 2}))));
+        assert_eq!(f(json!({"time": "day", "sky": "skies/my sky.JPG"})), Ok(Some(json!({"time": "day", "sky": "skies/my sky.JPG"}))));
+        for bad in [json!("noon"), json!(3), json!({}), json!({"time": "day", "haze": 9}), json!({"time": "day", "sky": "../x.png"}),
+                    json!({"time": "day", "sky": "C:/x.png"}), json!({"time": "day", "sky": "x.exe"}), json!({"time": "day", "sun": 1})] {
+            assert!(f(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn weather_checked() {
+        let f = |d: Value| weather(&json!({"weather": d}));
+        assert_eq!(weather(&json!({})), Ok(None));
+        assert_eq!(f(json!("none")), Ok(None));
+        assert_eq!(f(json!("rain")), Ok(Some(json!({"kind": "rain"}))));
+        assert_eq!(f(json!({"kind": "snow", "strength": 1.5, "from": 90})), Ok(Some(json!({"kind": "snow", "strength": 1.5, "from": 90}))));
+        for bad in [json!("hail"), json!(3), json!({}), json!({"kind": "rain", "strength": 9}), json!({"kind": "rain", "wet": 1})] {
+            assert!(f(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn lights_checked() {
+        let f = |d: Value| lights(&json!({"lights": d}));
+        assert_eq!(f(json!({})), Ok(None));
+        assert_eq!(f(json!({"a": {"pos": [1, 2.5, 3], "color": "#FF8000"}})), Ok(Some(json!([{"pos": [1, 2.5, 3], "color": "#FF8000"}]))));
+        for bad in [json!([]), json!({"a": {}}), json!({"a": {"pos": [1, 2]}}), json!({"a": {"pos": [1, 2, 3], "color": "red"}}),
+                    json!({"a": {"pos": [1, 2, 3], "reach": 5}}), json!({"a": {"pos": [1, 2, 3], "size": 5}})] {
+            assert!(f(bad.clone()).is_err(), "{bad}");
         }
     }
 

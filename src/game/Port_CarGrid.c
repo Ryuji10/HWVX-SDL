@@ -17,6 +17,7 @@
  *   and B (or the button again) puts the strip back where it was.
  *
  * - Y puts the car in its next skin (Port_Skins.c), if it has any.
+ * - A, once a car is picked, goes on to what it wears, its rims and more (Port_WearSelect.c), if there is any.
  *
  * The two-player vehicle selects have no Info button and half the screen each,
  * so they get the jump, the faster repeat and the skins only.
@@ -32,6 +33,9 @@
 #include "Port_Content.h"
 #include "Port_Online.h"
 #include "Port_CarGrid.h"
+#include "Port_SelectUi.h"
+#include "Port_Shop.h"
+#include "Port_WearSelect.h"
 #include "Port_Skins.h"
 #include "CarA.h"
 
@@ -46,19 +50,9 @@ extern VehicleInterfaceData g_vehicleInterfaceData[4];
 #define SETTLE 180              /* ms without a step before the car is loaded */
 #define PAGE_REPEAT 350         /* ms: a held shoulder button */
 
-enum { KEY_LEFT = 2, KEY_RIGHT = 3, KEY_UP = 4, KEY_DOWN = 5, KEY_B = 6, KEY_X = 7, KEY_Y = 8, KEY_A = 9, KEY_START = 0 };
-
 /* ---- the strip ----------------------------------------------------------- */
 
-typedef struct Strip {
-    const IfaceVar *vars;
-    u32 dirVar;
-    const IfaceRecord *rec;     /* one that steps it */
-    s32 min, count;             /* the entries */
-} Strip;
-
-static int FindStrip(const Interface *iface, Strip *s) {
-    const InterfaceHeader *h = GETP(iface->header);
+static int StripOf(const InterfaceHeader *h, SelectStrip *s) {
     const IfaceVarList *vl = h != NULL ? GETP(h->vars) : NULL;
     const IfaceObjectDef *objs = h != NULL ? GETP(h->objects) : NULL;
     u32 i, j;
@@ -103,25 +97,20 @@ static int FindStrip(const Interface *iface, Strip *s) {
     return 0;
 }
 
+static int FindStrip(const Interface *iface, SelectStrip *s) {
+    return StripOf(GETP(iface->header), s);
+}
+
 static s32 Wrap(s32 v, s32 min, s32 n) {
     return min + (((v - min) % n) + n) % n;
 }
 
 /* ---- held directions and the shoulder buttons ---------------------------- */
 
-typedef struct Pace {
-    u32 header;                 /* the screen this is about */
-    u32 clock;                  /* ms */
-    u32 last;                   /* the last step */
-    u32 run;                    /* steps in a row */
-    s8 page, pageWaiting;       /* shoulder held; a press not used yet */
-    u32 pageAt;                 /* when it repeats */
-    s8 settling;                /* the car at the strip isn't loaded yet */
-} Pace;
-static Pace s_pace[NUM_IFACES];
+static SelectPace s_pace[NUM_IFACES];
 
-static Pace *PaceOf(const Interface *iface) {
-    Pace *p = &s_pace[iface->index < NUM_IFACES ? iface->index : 0];
+SelectPace *Port_SelectPace(const Interface *iface) {
+    SelectPace *p = &s_pace[iface->index < NUM_IFACES ? iface->index : 0];
 
     if (p->header != iface->header.h) {
         memset(p, 0, sizeof(*p));
@@ -132,7 +121,7 @@ static Pace *PaceOf(const Interface *iface) {
     return p;
 }
 
-static void Tick(Pace *p, const Interface *iface) {
+void Port_SelectTick(SelectPace *p, const Interface *iface) {
     extern s32 g_iDeltaTimeMS;
     s32 i, page = 0;
 
@@ -156,7 +145,7 @@ static void Tick(Pace *p, const Interface *iface) {
 }
 
 /* A step was taken: the held keys' next repeat, sooner in a long run. */
-static void Stepped(Pace *p, Interface *iface) {
+void Port_SelectStepped(SelectPace *p, Interface *iface) {
     s32 i, j;
 
     p->run = p->clock - p->last < RUN_GAP ? p->run + 1 : 1;
@@ -175,15 +164,15 @@ static void Stepped(Pace *p, Interface *iface) {
 }
 
 s32 Port_SelectSteps(Interface *iface, s8 up, s8 down, s8 *left, s8 *right) {
-    Strip s;
-    Pace *p;
+    SelectStrip s;
+    SelectPace *p;
     s32 steps = 1;
 
     if (!FindStrip(iface, &s)) {
         return 1;
     }
-    p = PaceOf(iface);
-    Tick(p, iface);
+    p = Port_SelectPace(iface);
+    Port_SelectTick(p, iface);
     if (GETP(iface->selected) == NULL || GETP(GETP(GETP(iface->selected)->def)->record)->numSteps == 0) {
         return 1;   /* sliding */
     }
@@ -195,7 +184,7 @@ s32 Port_SelectSteps(Interface *iface, s8 up, s8 down, s8 *left, s8 *right) {
         p->pageWaiting = 0;
     }
     if (*left || *right) {
-        Stepped(p, iface);
+        Port_SelectStepped(p, iface);
     }
     return steps;
 }
@@ -211,12 +200,12 @@ s32 Port_SelectScale(const Interface *iface, u32 var, s32 steps) {
 }
 
 int Port_SelectScrolling(u32 index) {
-    Pace *p;
+    SelectPace *p;
 
     if (index >= NUM_IFACES || g_interfaces[index].count == 0) {
         return 0;
     }
-    p = PaceOf(&g_interfaces[index]);
+    p = Port_SelectPace(&g_interfaces[index]);
     if (p->settling && (p->run >= RUN_FAST || Port_CarGridOpen(&g_interfaces[index])) && p->clock - p->last < SETTLE) {
         return 1;
     }
@@ -238,6 +227,10 @@ static const IfaceEvent *InfoEvent(const InterfaceHeader *h) {
         }
     }
     return NULL;
+}
+
+int Port_SelectHasInfo(const Interface *iface) {
+    return InfoEvent(GETP(iface->header)) != NULL;
 }
 
 static IfaceConditionList s_always = { 1, { 0 }, 0, { 0 } };    /* no conditions: shown */
@@ -332,9 +325,6 @@ static struct {
     f32 age;                    /* ms since */
     f32 moved;                  /* ms since the last move */
     s32 top;                    /* first row shown */
-    PTR32(InterfaceObject) back; /* the Back prompt's text, and what it said */
-    u32 backString;
-    u16 backLen;
 } s_grid;
 
 int Port_CarGridOpen(const Interface *iface) {
@@ -347,6 +337,7 @@ void Port_CarGridPatch(InterfaceHeader *h) {
 
     if (h->id == 2) {
         AlwaysShowStats(h);
+        Port_WearSelectReset(HND(h));
         if (s_grid.header == HND(h)) {
             s_grid.header = 0;  /* the screen is made anew */
         }
@@ -372,21 +363,6 @@ void Port_CarGridPatch(InterfaceHeader *h) {
         return;
     }
 }
-
-/* What the grid is drawn from, found in the live screen. The windows at rest
- * in the strip are the images shown while it isn't sliding: a picture by a
- * variable, a frame, and a padlock on a code variable (Port_Carousel.c). */
-typedef struct Parts {
-    Strip s;
-    const IfaceTexAnim *pictures;
-    s32 pictureShift;           /* a picture's number, less its entry's */
-    u32 lockCode;               /* the code variable of an entry's unlock */
-    const InterfaceObject *picture, *frame, *lock, *name;
-    const IfaceStringList *names, *hints;
-    s32 current;                /* the entry the strip is at */
-    f32 frameW, frameH;         /* the frame's size, in pictures */
-    s32 player;
-} Parts;
 
 static int TestsVar(const IfaceObjectDef *d, u32 var, s32 value) {
     const IfaceConditionList *cl = GETP(d->conditions);
@@ -430,7 +406,71 @@ static int FirstScale(const IfaceObjectDef *d, f32 *w, f32 *h) {
     return 1;
 }
 
-static int FindParts(const Interface *iface, Parts *p) {
+static u8 BlendOf(const IfaceObjectDef *d) {
+    return ((IfaceImageDef *)GETP(d->sub))->blendMode;
+}
+
+/* What the windows of a vehicle select look like, from its data: it needn't be up. */
+int Port_SelectLookOf(const InterfaceHeader *h, SelectLook *look) {
+    const IfaceObjectDef *objs = h != NULL ? GETP(h->objects) : NULL;
+    f32 w, y, pw = 0.0f, ph = 0.0f, fw = 0.0f, fh = 0.0f;
+    SelectStrip s;
+    u32 i;
+
+    memset(look, 0, sizeof(*look));
+    look->frame = look->lock = look->plate = 0xFFFF;
+    look->plateUV[2] = look->plateUV[3] = 1.0f;
+    if (objs == NULL || h->id != 2 || !StripOf(h, &s)) {
+        return 0;
+    }
+    for (i = 0; i < h->numObjects; i++) {
+        const IfaceObjectDef *d = &objs[i];
+        const IfaceImageDef *im = d->type == IFACE_DEF_IMAGE ? GETP(d->sub) : NULL;
+
+        if (im == NULL || !FirstScale(d, &w, &y)) {
+            continue;
+        }
+        if (!TestsVar(d, s.dirVar, 0)) {
+            if (im->type == 0 && (GETP(d->conditions) == NULL || GETP(d->conditions)->count == 0) && look->plate == 0xFFFF && w < 300.0f && y < w / 2.0f) {
+                look->plate = (u16)im->value;       /* the title's ground, the first */
+                look->plateBlend = im->blendMode;
+                look->plateW = w;
+                look->plateH = y;
+                if (GETP(d->anim)->uv.count != 0) {     /* a part of its texture: four corners, as InterfaceObject.uv has them */
+                    const f32 *uv = GETP(GETP(d->anim)->uv.keys);
+
+                    look->plateUV[0] = uv[0];
+                    look->plateUV[1] = uv[1];
+                    look->plateUV[2] = uv[6];
+                    look->plateUV[3] = uv[7];
+                }
+            }
+        } else if (im->type == 3) {
+            if (GETP(im->anim)->fromVar && w > pw) {
+                pw = w;
+                ph = y;
+                look->pictureBlend = im->blendMode;
+            }
+        } else if (im->type != 0) {
+        } else if (LockCode(d) != NULL) {
+            look->lock = (u16)im->value;
+            look->lockBlend = im->blendMode;
+        } else if (w > fw) {
+            fw = w;
+            fh = y;
+            look->frame = (u16)im->value;
+            look->frameBlend = im->blendMode;
+        }
+    }
+    if (pw <= 0.0f || look->frame == 0xFFFF) {
+        return 0;
+    }
+    look->frameW = fw / pw;
+    look->frameH = fh / ph;
+    return 1;
+}
+
+int Port_SelectParts(const Interface *iface, SelectParts *p) {
     f32 w, h, pw = 0.0f, ph = 0.0f;
     u32 i;
 
@@ -479,22 +519,66 @@ static int FindParts(const Interface *iface, Parts *p) {
                 p->lock = o;
                 p->lockCode = LockCode(d)->id;
             }
-        } else if (p->frame == NULL || w > p->frameW) {
+        } else if (p->frame == NULL || w > p->look.frameW) {
             p->frame = o;
-            p->frameW = w;
-            p->frameH = h;
+            p->look.frameW = w;
+            p->look.frameH = h;
         }
     }
     if (p->picture == NULL || p->frame == NULL) {
         return 0;
     }
-    p->frameW /= pw;
-    p->frameH /= ph;
+    p->look.frameW /= pw;
+    p->look.frameH /= ph;
+    p->look.pictureBlend = BlendOf(GETP(p->picture->def));
+    p->look.frameBlend = BlendOf(GETP(p->frame->def));
+    p->look.frame = p->frame->texture;
+    p->look.lock = p->lock != NULL ? p->lock->texture : 0xFFFF;
+    p->look.lockBlend = p->lock != NULL ? BlendOf(GETP(p->lock->def)) : 0;
     return 1;
 }
 
+/* Each window has its own copy of the cars' pictures. */
+static int SamePictures(const IfaceTexAnim *a, const IfaceTexAnim *b) {
+    return a->anim.numKeys == b->anim.numKeys && a->anim.numKeys > 0 && GETP(a->anim.keys)[0] == GETP(b->anim.keys)[0];
+}
+
+int Port_SelectSlots(const Interface *iface, const SelectParts *p, SelectSlot *slot) {
+    SelectSlot found[2 * SELECT_SIDE + 1];
+    u32 have = 0, i;
+    s32 side = 0, k;
+
+    for (i = 0; i < iface->count; i++) {
+        const InterfaceObject *o = &GETP(iface->objects)[i];
+        const IfaceObjectDef *d = GETP(o->def);
+        const IfaceImageDef *im = d->type == IFACE_DEF_IMAGE ? GETP(d->sub) : NULL;
+        const IfaceTexAnim *ta = im != NULL && im->type == 3 ? GETP(im->anim) : NULL;
+        f32 w, h;
+
+        if (ta == NULL || !ta->fromVar || !SamePictures(ta, p->pictures) || !TestsVar(d, p->s.dirVar, 0) || !FirstScale(d, &w, &h)) {
+            continue;
+        }
+        k = Wrap(iface->vars[ta->var] - p->pictureShift - p->current + p->s.count / 2, 0, p->s.count) - p->s.count / 2;
+        if (k < -SELECT_SIDE || k > SELECT_SIDE) {
+            continue;
+        }
+        k += SELECT_SIDE;
+        found[k].x = o->pos.v.x - 0.5f * w * d->anchorX + (GETP(o->parent) != NULL ? GETP(o->parent)->pos.v.x : 0.0f);
+        found[k].y = o->pos.v.y - 0.5f * h * d->anchorY + (GETP(o->parent) != NULL ? GETP(o->parent)->pos.v.y : 0.0f);
+        found[k].w = w;
+        have |= 1u << k;
+    }
+    while (side < SELECT_SIDE && (have >> (SELECT_SIDE + side + 1) & 1) && (have >> (SELECT_SIDE - side - 1) & 1)) {
+        side++;
+    }
+    for (k = -side; k <= side; k++) {
+        slot[k + side] = found[k + SELECT_SIDE];
+    }
+    return side;
+}
+
 /* The entries with a car: a registry's numbers include reserved ones. */
-static s32 Cells(const Parts *p, s16 *cells, s32 *at) {
+static s32 Cells(const SelectParts *p, s16 *cells, s32 *at) {
     s32 i, n = 0;
 
     *at = 0;
@@ -510,7 +594,6 @@ static s32 Cells(const Parts *p, s16 *cells, s32 *at) {
     return n;
 }
 
-#define SCREEN_W 640.0f
 #define STAT_TEXT 0.45f         /* the stats' words and numbers, as the screen's own */
 #define GRID_TOP 97.0f          /* under the Vehicle Select title */
 #define DARK_TOP 95.0f          /* the darker ground behind it */
@@ -518,13 +601,8 @@ static s32 Cells(const Parts *p, s16 *cells, s32 *at) {
 #define ROW_PITCH 0.6f          /* a cell's height to its width */
 #define CELL_MIN 60.0f
 
-typedef struct Layout {
-    s32 cols, rows, shown;      /* rows in all, and on the screen */
-    f32 x, y, w, h;             /* the first cell's corner, a cell's size */
-} Layout;
-
 /* The biggest cells that show every car; past CELL_MIN the rows scroll. */
-static void LayOut(s32 n, Layout *l) {
+void Port_SelectLayOut(s32 n, SelectLayout *l) {
     f32 wx, wy, room, high = GRID_BOTTOM - GRID_TOP;
     s32 c;
 
@@ -547,7 +625,7 @@ static void LayOut(s32 n, Layout *l) {
 }
 
 /* The strip to entry n: every variable a press right would step, by as many. */
-static void GoTo(Interface *iface, const Parts *p, s32 n) {
+static void GoTo(Interface *iface, const SelectParts *p, s32 n) {
     const IfaceStep *st = GETP(p->s.rec->steps);
     s32 delta = n - p->current;
     u32 i;
@@ -561,7 +639,7 @@ static void GoTo(Interface *iface, const Parts *p, s32 n) {
     }
 }
 
-static void PlayEventSound(const Interface *iface, u8 type) {
+void Port_SelectSound(const Interface *iface, u8 type) {
     const InterfaceHeader *h = GETP(iface->header);
     u32 i;
 
@@ -578,17 +656,23 @@ static void PlayEventSound(const Interface *iface, u8 type) {
 /* The prompt for B says where B leaves the screen for ("Main Menu" in the
  * adventure); while the grid is open it only closes that. Its text is the one
  * before the grid's in the prompts, a sibling of the vehicle select. */
-static void BackPrompt(const Interface *iface, int open) {
-    InterfaceObject *o = GETP(s_grid.back);
+static struct {
+    PTR32(InterfaceObject) text; /* the Back prompt's, and what it said */
+    u32 string;
+    u16 len;
+} s_back;
+
+void Port_SelectBackPrompt(const Interface *iface, int open) {
+    InterfaceObject *o = GETP(s_back.text);
     const Interface *parent;
     u32 i, j;
 
     if (!open) {
         if (o != NULL && o->string.h == HND(s_backLabel)) {
-            o->string.h = s_grid.backString;
-            o->textLen = o->textShown = s_grid.backLen;
+            o->string.h = s_back.string;
+            o->textLen = o->textShown = s_back.len;
         }
-        SETP(s_grid.back, NULL);
+        SETP(s_back.text, NULL);
         return;
     }
     if (!iface->isChild || iface->parent >= NUM_IFACES) {
@@ -607,9 +691,9 @@ static void BackPrompt(const Interface *iface, int open) {
                 continue;
             }
             if (t->string.h == HND(s_gridLabel) && o != NULL) {
-                SETP(s_grid.back, o);
-                s_grid.backString = o->string.h;
-                s_grid.backLen = o->textLen;
+                SETP(s_back.text, o);
+                s_back.string = o->string.h;
+                s_back.len = o->textLen;
                 SETP(o->string, s_backLabel);
                 o->textLen = o->textShown = (u16)strlen(s_backLabel);
                 return;
@@ -620,10 +704,10 @@ static void BackPrompt(const Interface *iface, int open) {
 }
 
 static void Close(Interface *iface) {
-    Pace *p = PaceOf(iface);
+    SelectPace *p = Port_SelectPace(iface);
 
     p->run = 0;                 /* its car now, not once it has settled */
-    BackPrompt(iface, 0);
+    Port_SelectBackPrompt(iface, 0);
     s_grid.header = 0;
 }
 
@@ -634,11 +718,11 @@ static struct {
 } s_skin[NUM_IFACES];
 
 /* The car a vehicle select is at, or -1: not one. */
-static int ShownCar(const Interface *iface, Parts *p) {
+int Port_SelectCar(const Interface *iface, SelectParts *p) {
     u32 i;
 
     for (i = 0; i < 4; i++) {
-        if (g_vehicleInterfaceData[i].iface == iface->index && FindParts(iface, p)) {
+        if (g_vehicleInterfaceData[i].iface == iface->index && Port_SelectParts(iface, p)) {
             return p->current;
         }
     }
@@ -647,7 +731,7 @@ static int ShownCar(const Interface *iface, Parts *p) {
 
 /* Y: the car's next skin (Port_Skins.c). */
 static void SkinInput(Interface *iface, f32 dt) {
-    Parts p;
+    SelectParts p;
     int car;
 
     if (iface->index >= NUM_IFACES) {
@@ -657,7 +741,7 @@ static void SkinInput(Interface *iface, f32 dt) {
     if (GETP(iface->header)->id != 2) {
         return;
     }
-    car = ShownCar(iface, &p);
+    car = Port_SelectCar(iface, &p);
     Port_SkinLeave(iface->player, car);     /* a locked skin come to is forgotten on moving on */
     if (iface->state != 2 || car < 0 || Port_SkinCount(car) == 0 ||
         GameSettings_GetCodeVariable(0xC9, iface->player) == 3 || !InterfaceManager_KeyPress(iface, iface->input, KEY_Y)) {
@@ -670,19 +754,39 @@ static void SkinInput(Interface *iface, f32 dt) {
     }
 }
 
+void Port_SelectReleased(Interface *iface) {
+    s32 i, j;
+
+    iface->locked = 0;
+    for (i = 0; i < 4; i++) {
+        for (j = 0; j < 4; j++) {
+            iface->dir[i][j].held = 0;
+        }
+    }
+}
+
 int Port_CarGridInput(Interface *iface, f32 dt) {
     static s16 cells[MAX_CELLS];
-    Parts p;
-    Pace *pace;
-    Layout l;
-    s32 n, at, to, i, j;
+    SelectParts p;
+    SelectPace *pace;
+    SelectLayout l;
+    s32 n, at, to, i;
     s8 up, down, left, right;
 
+    if (Port_ShopOpen(iface)) {
+        return Port_ShopInput(iface, dt);
+    }
+    if (Port_WearSelectInput(iface, dt, &p)) {
+        if (Port_WearSelectOpen(iface) && Port_WearSelectSkins(iface)) {
+            SkinInput(iface, dt);
+        }
+        return 1;
+    }
     if (!Port_CarGridOpen(iface)) {
         SkinInput(iface, dt);
         if (GETP(iface->header)->id != 2 || iface->state != 2 || InfoEvent(GETP(iface->header)) == NULL ||
             GameSettings_GetCodeVariable(0xC9, iface->player) == 3 ||      /* chosen, waiting for the others */
-            !InterfaceManager_KeyPress(iface, iface->input, KEY_X) || !FindParts(iface, &p)) {
+            !InterfaceManager_KeyPress(iface, iface->input, KEY_X) || !Port_SelectParts(iface, &p)) {
             return 0;
         }
         memset(&s_grid, 0, sizeof(s_grid));
@@ -690,26 +794,26 @@ int Port_CarGridInput(Interface *iface, f32 dt) {
         s_grid.index = iface->index;
         s_grid.from = p.current;
         s_grid.moved = 1000.0f;
-        PlayEventSound(iface, 4);
-        BackPrompt(iface, 1);
+        Port_SelectSound(iface, 4);
+        Port_SelectBackPrompt(iface, 1);
         return 1;
     }
-    if (!FindParts(iface, &p)) {
+    if (!Port_SelectParts(iface, &p)) {
         Close(iface);
         return 0;
     }
     s_grid.age += dt;
     s_grid.moved += dt;
-    pace = PaceOf(iface);
-    Tick(pace, iface);
+    pace = Port_SelectPace(iface);
+    Port_SelectTick(pace, iface);
     n = Cells(&p, cells, &at);
-    LayOut(n, &l);
+    Port_SelectLayOut(n, &l);
     to = at;
     if (InterfaceManager_KeyPress(iface, iface->input, KEY_A) || InterfaceManager_KeyPress(iface, iface->input, KEY_START)) {
-        PlayEventSound(iface, 4);
+        Port_SelectSound(iface, 4);
         Close(iface);
     } else if (InterfaceManager_KeyPress(iface, iface->input, KEY_B) || InterfaceManager_KeyPress(iface, iface->input, KEY_X)) {
-        PlayEventSound(iface, 3);
+        Port_SelectSound(iface, 3);
         GoTo(iface, &p, s_grid.from);
         Close(iface);
     } else {
@@ -737,19 +841,14 @@ int Port_CarGridInput(Interface *iface, f32 dt) {
         }
         if (to != at) {
             GoTo(iface, &p, cells[to]);
-            Stepped(pace, iface);
+            Port_SelectStepped(pace, iface);
             s_grid.moved = 0.0f;
             if (GETP(GETP(iface->header)->moveSound) != NULL) {
                 SoundSequence_Play((SoundSeqInfo *)GETP(GETP(iface->header)->moveSound), NULL);
             }
         }
     }
-    iface->locked = 0;
-    for (i = 0; i < 4; i++) {
-        for (j = 0; j < 4; j++) {
-            iface->dir[i][j].held = 0;
-        }
-    }
+    Port_SelectReleased(iface);
     for (i = 0; i < (s32)iface->count; i++) {   /* the padlock's and the hint's, for the new car */
         InterfaceManager_CheckConditions(iface, &GETP(iface->objects)[i]);
     }
@@ -760,13 +859,29 @@ int Port_CarGridInput(Interface *iface, f32 dt) {
 int Port_CarGridHides(const Interface *iface, u32 i) {
     const IfaceObjectDef *d;
     const IfaceConditionList *cl;
+    f32 w, h;
 
     d = GETP(GETP(iface->objects)[i].def);
+    if (Port_ShopOpen(iface)) {
+        /* all of it but the ground, the prompts and the bars over and under it */
+        return d->type != IFACE_DEF_CHILD && d->type != IFACE_DEF_CHILD_SYNC && !(d->type == IFACE_DEF_IMAGE && FirstScale(d, &w, &h) && w >= 639.0f);
+    }
     cl = GETP(d->conditions);
     if (cl == &s_always && d->role != 1) {
         return 1;               /* the stats' bars and numbers: DrawBar's, always */
     }
-    if (!Port_CarGridOpen(iface)) {
+    if (Port_WearSelectOpen(iface) && Port_WearSelectRow(iface)) {    /* its row in place of the cars', the name in place of theirs */
+        SelectStrip s;
+        s32 k;
+
+        for (k = -1; FindStrip(iface, &s) && k <= 1; k++) {
+            if (TestsVar(d, s.dirVar, k)) {
+                return 1;
+            }
+        }
+        return d->type == IFACE_DEF_TEXT && ((IfaceText *)GETP(d->sub))->listMode == 1;
+    }
+    if (!Port_CarGridOpen(iface) && !Port_WearSelectOpen(iface)) {
         return 0;
     }
     if ((cl != NULL && (cl->count != 0 || cl == &s_always))) {
@@ -788,10 +903,10 @@ u16 Port_CarGridPicture(const Interface *iface, const InterfaceObject *o) {
     const IfaceObjectDef *d = GETP(o->def);
     const IfaceImageDef *im = d != NULL && d->type == IFACE_DEF_IMAGE ? GETP(d->sub) : NULL;
     const IfaceTexAnim *ta = im != NULL && im->type == 3 ? GETP(im->anim) : NULL;
-    Parts p;
+    SelectParts p;
 
-    if (GETP(iface->header)->id != 2 || ta == NULL || !ta->fromVar || o->texture == 0xFFFF || !FindParts(iface, &p) ||
-        GETP(ta->anim.keys) != GETP(p.pictures->anim.keys)) {
+    if (GETP(iface->header)->id != 2 || ta == NULL || !ta->fromVar || o->texture == 0xFFFF || !Port_SelectParts(iface, &p) ||
+        !SamePictures(ta, p.pictures)) {
         return o->texture;
     }
     return Port_SkinPicture(iface->player, Wrap(iface->vars[ta->var] - p.pictureShift, p.s.min, p.s.count), o->texture);
@@ -799,7 +914,7 @@ u16 Port_CarGridPicture(const Interface *iface, const InterfaceObject *o) {
 
 /* ---- drawing ------------------------------------------------------------- */
 
-static GXColor Grey(f32 level, f32 alpha) {
+GXColor Port_SelectGrey(f32 level, f32 alpha) {
     GXColor c;
 
     level = level < 0.0f ? 0.0f : level > 1.0f ? 1.0f : level;
@@ -810,7 +925,7 @@ static GXColor Grey(f32 level, f32 alpha) {
 }
 
 /* tex 0xFFFF: a plain colour. The packs' pictures are stored bottom up. */
-static void DrawQuad(f32 x, f32 y, f32 w, f32 h, u16 tex, u8 blend, GXColor c) {
+static GDLRect *AddQuad(f32 x, f32 y, f32 w, f32 h, u16 tex, u8 blend, GXColor c) {
     GDLRect *r = Gfx_Add2DRectangle();
     s32 i;
 
@@ -824,11 +939,31 @@ static void DrawQuad(f32 x, f32 y, f32 w, f32 h, u16 tex, u8 blend, GXColor c) {
         r->v[i].t = i >= 2 ? 0.0f : 1.0f;
         r->v[i].color = c;
     }
+    return r;
+}
+
+void Port_SelectQuad(f32 x, f32 y, f32 w, f32 h, u16 tex, u8 blend, GXColor c) {
+    AddQuad(x, y, w, h, tex, blend, c);
+}
+
+void Port_SelectPlate(const SelectLook *look, f32 x, f32 y, GXColor c) {
+    const f32 *uv = look->plateUV;
+    GDLRect *r;
+    s32 i;
+
+    if (look->plate == 0xFFFF) {
+        return;
+    }
+    r = AddQuad(x - look->plateW / 2.0f, y - look->plateH / 2.0f, look->plateW, look->plateH, look->plate, look->plateBlend, c);
+    for (i = 0; i < 4; i++) {
+        r->v[i].s = i == 1 || i == 2 ? uv[2] : uv[0];
+        r->v[i].t = i >= 2 ? uv[1] : uv[3];
+    }
 }
 
 /* Text in the font of one of the screen's objects; anchor 0 left, 0.5 centre,
  * 1 right. The width it took. */
-static f32 Text(const InterfaceObject *like, const char *s, f32 x, f32 y, f32 size, f32 anchor, GXColor c) {
+f32 Port_SelectText(const InterfaceObject *like, const char *s, f32 x, f32 y, f32 size, f32 anchor, GXColor c) {
     char line[128];
     f32 w, h, scale[4] = { size, size, 1.0f, 1.0f };
     u32 i;
@@ -855,28 +990,31 @@ static const char *ListText(const IfaceStringList *l, s32 i) {
     return s != NULL ? s : "";
 }
 
-static u8 ImageBlend(const InterfaceObject *o) {
-    return ((IfaceImageDef *)GETP(GETP(o->def)->sub))->blendMode;
+u16 Port_SelectPicture(const SelectParts *p, s32 entry) {
+    s32 key = Wrap(entry + p->pictureShift, p->s.min, p->s.count);
+
+    key = key >= p->pictures->anim.numKeys ? p->pictures->anim.numKeys - 1 : key;
+    return Port_SkinPicture(p->player, entry, GETP(p->pictures->anim.keys)[key]);
 }
 
-static void Cell(const Parts *p, s32 entry, f32 x, f32 y, f32 w, f32 light, f32 alpha, f32 glow) {
-    s32 key = entry + p->pictureShift;
-    f32 pw = w * (90.0f / 108.0f), ph = pw * (60.0f / 90.0f);  /* as the strip's outer windows are spaced */
-    int locked = p->lock != NULL && !GameSettings_GetCodeVariable(p->lockCode, (u32)entry);
-    s32 min = p->s.min, n = p->s.count;
+int Port_SelectLocked(const SelectParts *p, s32 entry) {
+    return p->lock != NULL && !GameSettings_GetCodeVariable(p->lockCode, (u32)entry);
+}
 
-    key = Wrap(key, min, n);
-    key = key >= p->pictures->anim.numKeys ? p->pictures->anim.numKeys - 1 : key;
-    DrawQuad(x - pw / 2.0f, y - ph / 2.0f, pw, ph, Port_SkinPicture(p->player, entry, GETP(p->pictures->anim.keys)[key]), ImageBlend(p->picture),
-         Grey(locked ? light * 0.6f : light, alpha));
-    if (locked) {   /* small, in the corner: the car is what the grid is for */
-        DrawQuad(x - pw * 0.06f, y - ph * 0.16f, pw * 0.56f, ph * 0.66f, p->lock->texture, ImageBlend(p->lock), Grey(light, alpha));
+void Port_SelectWindow(const SelectLook *look, u16 picture, int locked, f32 x, f32 y, f32 w, f32 light, f32 alpha, f32 glow) {
+    f32 pw = w * (90.0f / 108.0f), ph = pw * (60.0f / 90.0f);  /* as the strip's outer windows are spaced */
+
+    if (picture != 0xFFFF) {
+        Port_SelectQuad(x - pw / 2.0f, y - ph / 2.0f, pw, ph, picture, look->pictureBlend, Port_SelectGrey(locked ? light * 0.6f : light, alpha));
     }
-    pw *= p->frameW;
-    ph *= p->frameH;
-    DrawQuad(x - pw / 2.0f, y - ph / 2.0f, pw, ph, p->frame->texture, ImageBlend(p->frame), Grey(light, alpha));
+    if (locked && look->lock != 0xFFFF) {   /* small, in the corner: the car is what the grid is for */
+        Port_SelectQuad(x - pw * 0.06f, y - ph * 0.16f, pw * 0.56f, ph * 0.66f, look->lock, look->lockBlend, Port_SelectGrey(light, alpha));
+    }
+    pw *= look->frameW;
+    ph *= look->frameH;
+    Port_SelectQuad(x - pw / 2.0f, y - ph / 2.0f, pw, ph, look->frame, look->frameBlend, Port_SelectGrey(light, alpha));
     if (glow > 0.0f) {
-        DrawQuad(x - pw / 2.0f, y - ph / 2.0f, pw, ph, p->frame->texture, 2, Grey(glow, 1.0f));
+        Port_SelectQuad(x - pw / 2.0f, y - ph / 2.0f, pw, ph, look->frame, 2, Port_SelectGrey(glow, 1.0f));
     }
 }
 
@@ -884,14 +1022,14 @@ static void Cell(const Parts *p, s32 entry, f32 x, f32 y, f32 w, f32 light, f32 
 #define BAR_W 92.0f
 #define BAR_H 8.0f
 
-static void DrawBar(const InterfaceObject *number, const Pace *pace, f32 x, f32 y, f32 alpha) {
+static void DrawBar(const InterfaceObject *number, const SelectPace *pace, f32 x, f32 y, f32 alpha) {
     f32 v = pace->settling ? 0.0f : (f32)atoi(number->text);
     GXColor back = { 0, 6, 40, (u8)(190.0f * alpha) }, gold = { 236, 178, 36, (u8)(255.0f * alpha) };
 
-    DrawQuad(x - 1.0f, y - 1.0f, BAR_W + 2.0f, BAR_H + 2.0f, 0xFFFF, 5, back);
+    Port_SelectQuad(x - 1.0f, y - 1.0f, BAR_W + 2.0f, BAR_H + 2.0f, 0xFFFF, 5, back);
     if (v > 0.0f) {
-        DrawQuad(x, y, BAR_W * (v > 100.0f ? 100.0f : v) / 100.0f, BAR_H, 0xFFFF, 5, gold);
-        Text(number, number->text, x + BAR_W + 5.0f, y + BAR_H / 2.0f, STAT_TEXT, 0.0f, gold);
+        Port_SelectQuad(x, y, BAR_W * (v > 100.0f ? 100.0f : v) / 100.0f, BAR_H, 0xFFFF, 5, gold);
+        Port_SelectText(number, number->text, x + BAR_W + 5.0f, y + BAR_H / 2.0f, STAT_TEXT, 0.0f, gold);
     }
 }
 
@@ -914,7 +1052,7 @@ static void DrawStats(const Interface *iface) {
         const InterfaceObject *o = Stat(iface, i);
 
         if (o != NULL) {
-            DrawBar(o, PaceOf(iface), (o - 1)->pos.v.x + 1.0f, o->pos.v.y + 2.0f, 1.0f);
+            DrawBar(o, Port_SelectPace(iface), (o - 1)->pos.v.x + 1.0f, o->pos.v.y + 2.0f, 1.0f);
         }
     }
 }
@@ -928,27 +1066,47 @@ static void DrawStatsRow(const Interface *iface, f32 y, f32 alpha) {
         const InterfaceObject *o = Stat(iface, i);
 
         if (o != NULL) {
-            Text(o - 1, GETP((o - 1)->string), x, y - 6.0f, STAT_TEXT, 0.0f, Grey(1.0f, alpha));
-            DrawBar(o, PaceOf(iface), x, y + 3.0f, alpha);
+            Port_SelectText(o - 1, GETP((o - 1)->string), x, y - 6.0f, STAT_TEXT, 0.0f, Port_SelectGrey(1.0f, alpha));
+            DrawBar(o, Port_SelectPace(iface), x, y + 3.0f, alpha);
             x += 148.0f;
         }
     }
 }
 
+void Port_SelectGround(const SelectLayout *l, s32 top, f32 in) {
+    GXColor dark = { 0, 4, 28, 0 };
+    f32 wx, wy;
+
+    Port_ViewWiden(&wx, &wy);
+    wx = wx < 1.0f ? 1.0f : wx;
+    dark.a = (u8)(120.0f * in);
+    Port_SelectQuad(SCREEN_W / 2.0f * (1.0f - wx), DARK_TOP, SCREEN_W * wx, 420.0f - DARK_TOP, 0xFFFF, 5, dark);
+    if (l->rows > l->shown) {   /* where in the list the rows shown are */
+        GXColor bar = { 236, 178, 36, (u8)(200.0f * in) };
+        f32 high = l->shown * l->h - 8.0f, x = l->x + l->cols * l->w + 3.0f;
+
+        Port_SelectQuad(x, l->y + 4.0f, 3.0f, high, 0xFFFF, 5, dark);
+        Port_SelectQuad(x, l->y + 4.0f + high * top / l->rows, 3.0f, high * l->shown / l->rows, 0xFFFF, 5, bar);
+    }
+}
+
+static void Cell(const SelectParts *p, s32 entry, f32 x, f32 y, f32 w, f32 light, f32 alpha, f32 glow) {
+    Port_SelectWindow(&p->look, Port_SelectPicture(p, entry), Port_SelectLocked(p, entry), x, y, w, light, alpha, glow);
+}
+
 static void DrawGrid(Interface *iface) {
     static s16 cells[MAX_CELLS];
-    Parts p;
-    Layout l;
+    SelectParts p;
+    SelectLayout l;
     s32 n, at, i, row;
-    f32 in, wx, wy, pulse, cosine;
+    f32 in, pulse, cosine;
     const char *hint;
-    GXColor dark = { 0, 4, 28, 0 };
 
-    if (!FindParts(iface, &p)) {
+    if (!Port_SelectParts(iface, &p)) {
         return;
     }
     n = Cells(&p, cells, &at);
-    LayOut(n, &l);
+    Port_SelectLayOut(n, &l);
     row = at / l.cols;
     if (row < s_grid.top) {
         s_grid.top = row;
@@ -961,22 +1119,12 @@ static void DrawGrid(Interface *iface) {
     in = s_grid.age < 140.0f ? s_grid.age / 140.0f : 1.0f;
     SinCos(&pulse, &cosine, s_grid.moved * 0.36f);      /* degrees: a second a turn */
     pulse = 0.5f + 0.5f * pulse;
-    Port_ViewWiden(&wx, &wy);
-    wx = wx < 1.0f ? 1.0f : wx;
-    dark.a = (u8)(120.0f * in);
-    DrawQuad(SCREEN_W / 2.0f * (1.0f - wx), DARK_TOP, SCREEN_W * wx, 420.0f - DARK_TOP, 0xFFFF, 5, dark);
+    Port_SelectGround(&l, s_grid.top, in);
     for (i = s_grid.top * l.cols; i < n && i < (s_grid.top + l.shown) * l.cols; i++) {
         if (i != at) {
             Cell(&p, cells[i], l.x + (i % l.cols + 0.5f) * l.w, l.y + (i / l.cols - s_grid.top + 0.5f) * l.h,
                  l.w * (0.8f + 0.2f * in), 0.8f, in, 0.0f);
         }
-    }
-    if (l.rows > l.shown) {     /* where in the list the rows shown are */
-        GXColor bar = { 236, 178, 36, (u8)(200.0f * in) };
-        f32 high = l.shown * l.h - 8.0f, x = l.x + l.cols * l.w + 3.0f;
-
-        DrawQuad(x, l.y + 4.0f, 3.0f, high, 0xFFFF, 5, dark);
-        DrawQuad(x, l.y + 4.0f + high * s_grid.top / l.rows, 3.0f, high * l.shown / l.rows, 0xFFFF, 5, bar);
     }
     {   /* the cursor, over its neighbours */
         f32 grow = s_grid.moved < 90.0f ? s_grid.moved / 90.0f : 1.0f;
@@ -984,45 +1132,51 @@ static void DrawGrid(Interface *iface) {
         Cell(&p, cells[at], l.x + (at % l.cols + 0.5f) * l.w, l.y + (at / l.cols - s_grid.top + 0.5f) * l.h,
              l.w * (1.0f + 0.3f * grow) * (0.8f + 0.2f * in), 1.0f, in, in * (0.25f + 0.55f * pulse));
     }
-    Text(p.name, ListText(p.names, cells[at]), SCREEN_W / 2.0f, 370.0f, 0.75f, 0.5f, Grey(1.0f, in));
+    Port_SelectText(p.name, ListText(p.names, cells[at]), SCREEN_W / 2.0f, 370.0f, 0.75f, 0.5f, Port_SelectGrey(1.0f, in));
     hint = p.lock != NULL && !GameSettings_GetCodeVariable(p.lockCode, (u32)cells[at]) ? ListText(p.hints, cells[at]) : "";
     if (hint[strspn(hint, " |")] != 0) {    /* locked: how to get it */
         GXColor gold = { 236, 178, 36, (u8)(255.0f * in) };
 
-        Text(p.name, hint, SCREEN_W / 2.0f, 398.0f, 0.5f, 0.5f, gold);
+        Port_SelectText(p.name, hint, SCREEN_W / 2.0f, 398.0f, 0.5f, 0.5f, gold);
     } else {
         DrawStatsRow(iface, 396.0f, in);
     }
 }
 
-/* The shoulder buttons' names under the ends of the strip. */
-static void DrawPages(const Interface *iface) {
-    static const GXColor gold = { 200, 150, 30, 255 };
-    const InterfaceObject *like = NULL;
-    Strip s;
-    char text[16];
+/* A whole screen's title, or NULL: a player's half has "First Player" there. */
+static const InterfaceObject *WholeTitle(const Interface *iface) {
     u32 i;
-    s32 steps;
 
-    if (!FindStrip(iface, &s) || s.count < 6 || iface->state != 2) {
-        return;
-    }
-    for (i = 0; i < iface->count && like == NULL; i++) {    /* a whole screen's: its title */
+    for (i = 0; i < iface->count; i++) {
         const InterfaceObject *o = &GETP(iface->objects)[i];
         const char *t = FirstText(GETP(o->def));
 
         if (t != NULL && strcmp(t, "Select") == 0 && o->kind == IFACE_KIND_TEXT) {
-            like = o;
+            return o;
         }
     }
-    if (like == NULL) {
+    return NULL;
+}
+
+int Port_SelectWhole(const Interface *iface) {
+    return WholeTitle(iface) != NULL;
+}
+
+/* The shoulder buttons' names under the ends of the strip. */
+void Port_SelectPages(const Interface *iface, s32 count) {
+    static const GXColor gold = { 200, 150, 30, 255 };
+    const InterfaceObject *like = WholeTitle(iface);
+    char text[16];
+    s32 steps;
+
+    if (count < 6 || iface->state != 2 || like == NULL) {
         return;
     }
-    steps = s.count / 3 < JUMP ? s.count / 3 : JUMP;
+    steps = count / 3 < JUMP ? count / 3 : JUMP;
     snprintf(text, sizeof(text), "%s -%d", Port_PadPageName(iface->input, 0), (int)steps);
-    Text(like, text, 20.0f, 172.0f, 0.5f, 0.0f, gold);
+    Port_SelectText(like, text, 20.0f, 172.0f, 0.5f, 0.0f, gold);
     snprintf(text, sizeof(text), "%s +%d", Port_PadPageName(iface->input, 1), (int)steps);
-    Text(like, text, 620.0f, 172.0f, 0.5f, 1.0f, gold);
+    Port_SelectText(like, text, 620.0f, 172.0f, 0.5f, 1.0f, gold);
 }
 
 #define CAP_H 14.0f             /* a button's cap, and what is on it */
@@ -1030,8 +1184,8 @@ static void DrawPages(const Interface *iface) {
 
 /* Under the car's name, if it has skins: Y's, and the one it wears. */
 static void DrawSkin(const Interface *iface) {
-    Parts p;
-    int car = iface->state == 2 && GETP(iface->header)->id == 2 ? ShownCar(iface, &p) : -1;
+    SelectParts p;
+    int car = iface->state == 2 && GETP(iface->header)->id == 2 ? Port_SelectCar(iface, &p) : -1;
     int half = InfoEvent(GETP(iface->header)) == NULL;     /* two players: half a screen, no room for all of it */
     static const char label[] = "Skin: ";
     GXColor gold = { 236, 178, 36, 255 }, cap = { 240, 240, 240, 255 }, ink = { 8, 8, 20, 255 };
@@ -1041,7 +1195,7 @@ static void DrawSkin(const Interface *iface) {
     char wears[64];
     f32 kw, lw, w, h, x, y, size = 0.5f, bump;
 
-    if (car < 0 || Port_SkinCount(car) == 0 || PaceOf(iface)->settling) {
+    if (car < 0 || Port_SkinCount(car) == 0 || Port_SelectPace(iface)->settling) {
         return;
     }
     name = Port_SkinName(iface->player, car);
@@ -1068,33 +1222,50 @@ static void DrawSkin(const Interface *iface) {
         y += GETP(p.name->parent)->pos.v.y;
     }
     /* the button, as the prompts under the screen draw theirs: a key's cap */
-    DrawQuad(x + 1.5f, y - CAP_H / 2.0f, kw - 3.0f, CAP_H, 0xFFFF, 5, cap);
-    DrawQuad(x, y - CAP_H / 2.0f + 1.5f, 1.5f, CAP_H - 3.0f, 0xFFFF, 5, cap);
-    DrawQuad(x + kw - 1.5f, y - CAP_H / 2.0f + 1.5f, 1.5f, CAP_H - 3.0f, 0xFFFF, 5, cap);
-    Text(p.name, key, x + kw / 2.0f, y, CAP_TEXT, 0.5f, ink);
+    Port_SelectQuad(x + 1.5f, y - CAP_H / 2.0f, kw - 3.0f, CAP_H, 0xFFFF, 5, cap);
+    Port_SelectQuad(x, y - CAP_H / 2.0f + 1.5f, 1.5f, CAP_H - 3.0f, 0xFFFF, 5, cap);
+    Port_SelectQuad(x + kw - 1.5f, y - CAP_H / 2.0f + 1.5f, 1.5f, CAP_H - 3.0f, 0xFFFF, 5, cap);
+    Port_SelectText(p.name, key, x + kw / 2.0f, y, CAP_TEXT, 0.5f, ink);
     x += kw + 7.0f;
     bump = s_skin[iface->index].age < 160.0f ? 1.18f - 0.18f * s_skin[iface->index].age / 160.0f : 1.0f;
     if (!half) {
-        Text(p.name, label, x, y, size, 0.0f, gold);
+        Port_SelectText(p.name, label, x, y, size, 0.0f, gold);
     }
-    Text(p.name, wears, x + lw, y, size * bump, 0.0f, error != NULL ? red : hint != NULL ? grey : Grey(1.0f, 1.0f));
+    Port_SelectText(p.name, wears, x + lw, y, size * bump, 0.0f, error != NULL ? red : hint != NULL ? grey : Port_SelectGrey(1.0f, 1.0f));
     /* how it is opened, under it; where the car itself is locked the game's own hint has that place */
     if (hint != NULL && !half && (p.lock == NULL || GameSettings_GetCodeVariable(p.lockCode, (u32)car))) {
         Gfx_FontManager_GetPrintRect((char *)hint, p.name->fontId, &w, &h, p.name->textSize.v.x);
         x = p.name->pos.v.x - w * 0.42f * (0.5f + 0.5f * GETP(p.name->def)->anchorX);
         x += GETP(p.name->parent) != NULL ? GETP(p.name->parent)->pos.v.x : 0.0f;
-        Text(p.name, hint, x, y + 17.0f, 0.42f, 0.0f, gold);
+        Port_SelectText(p.name, hint, x, y + 17.0f, 0.42f, 0.0f, gold);
     }
 }
 
 void Port_CarGridDraw(Interface *iface) {
+    SelectStrip s;
+    int with;
+
+    if (Port_ShopOpen(iface)) {
+        Port_ShopDraw(iface);
+        return;
+    }
     if (iface->hidden || GETP(iface->header) == NULL) {
         return;
     }
     if (Port_CarGridOpen(iface)) {
         DrawGrid(iface);
+    } else if (Port_WearSelectOpen(iface)) {
+        with = Port_WearSelectDraw(iface);
+        if (with != WEARSELECT_ALONE) {
+            DrawStats(iface);
+        }
+        if (with == WEARSELECT_STATS_AND_SKIN) {
+            DrawSkin(iface);
+        }
     } else {
-        DrawPages(iface);
+        if (FindStrip(iface, &s)) {
+            Port_SelectPages(iface, s.count);
+        }
         DrawStats(iface);
         DrawSkin(iface);
     }

@@ -82,6 +82,14 @@ fn compile_and_errors() {
     std::fs::write(&f, text).unwrap();
     let errs = testdrive::prepare(&o2).expect_err("an unknown field");
     assert!(errs.iter().any(|e| e.file == "level.jsonc" && e.path.starts_with("volumes/cp") && e.path.ends_with("radious") && e.message.contains("not a field")), "{errs:?}");
+    // a time of day there isn't is a problem every time, not only the first (the last good build isn't mistaken for it)
+    let text = std::fs::read_to_string(sample.join("level.jsonc")).unwrap().replacen('{', "{ \"daylight\": \"noon\",", 1);
+    std::fs::write(&f, text).unwrap();
+    copy_dir(&sample.join("triggers"), &proj.join("triggers"));
+    for _ in 0..2 {
+        let errs = testdrive::prepare(&o2).expect_err("no such time");
+        assert!(errs.iter().any(|e| e.file == "level.jsonc" && e.path == "daylight" && e.message.contains("noon")), "{errs:?}");
+    }
     // the project itself is never written
     assert!(!proj.join("build").exists());
 }

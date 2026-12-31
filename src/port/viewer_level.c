@@ -17,6 +17,8 @@
 #include "port_internal.h"
 #include "gx_render.h"
 #include "viewer_internal.h"
+#include "AI.h"
+#include "Nav.h"
 #include "World.h"
 #include "Port_Level.h"
 #include "Port_SpawnBox.h"
@@ -29,7 +31,7 @@ typedef struct Mark {
     u8 color[3];
 } Mark;
 
-#define MAX_MARKS 256
+#define MAX_MARKS 4096          /* (a level's walls and routes are lines of them) */
 static Mark s_marks[MAX_MARKS];
 static int s_numMarks;
 static int s_levelOverlay = 1;
@@ -426,6 +428,47 @@ static void Vec(JsonWriter *w, const char *key, const Vector4 *v) {
     Jw_EndArray(w);
 }
 
+/* What a rival's script has it do (AI.h): its states in order, a state's own below it. */
+static void AiStates(JsonWriter *w, const char *key, const AIStateNode *n, int depth) {
+    u32 i;
+
+    Jw_BeginArray(w, key, 1);
+    for (i = 0; n != NULL && depth < 5 && i < n->numChildren && i < 32; i++) {
+        const AIStateNode *c = &GETP(n->children)[i];
+        const AIStateInfo *s = GETP(c->info);
+
+        Jw_BeginObject(w, NULL, 1);
+        if (s != NULL) {
+            Jw_Int(w, "type", s->type);
+            Jw_Int(w, "subtype", s->subtype);
+            Jw_Int(w, "sort", s->sortMode);
+            Jw_Float(w, "min", s->minDist);
+            Jw_Float(w, "max", s->maxDist);
+        }
+        if (c->numChildren > 0) {
+            AiStates(w, "of", c, depth + 1);
+        }
+        Jw_EndObject(w);
+    }
+    Jw_EndArray(w);
+}
+
+static void AiScript(JsonWriter *w, const TileCar *c) {
+    const AICarScript *s = c->scripts[0] != 0 ? (const AICarScript *)Port_HandleToPtr(c->scripts[0]) : NULL;
+
+    Jw_Int(w, "dynamic", c->dynamic);
+    Jw_Float(w, "near", c->nearDist);
+    Jw_Float(w, "far", c->farDist);
+    if (s != NULL) {
+        Jw_BeginObject(w, "ai", 1);
+        Jw_Float(w, "speed", s->speed);
+        Jw_Float(w, "health", s->healthScale);
+        Jw_Int(w, "weapon", s->preferredWeapon);
+        AiStates(w, "states", &s->root, 0);
+        Jw_EndObject(w);
+    }
+}
+
 /* One entry of `records`. */
 static void Entry(JsonWriter *w, const char *table, const char *path, const u8 *rec) {
     Jw_BeginObject(w, NULL, 1);
@@ -436,6 +479,9 @@ static void Entry(JsonWriter *w, const char *table, const char *path, const u8 *
         Vec(w, "pos", &c->pos);
         Jw_Float(w, "rotY", c->rotY);
         Jw_Int(w, "port", c->port);
+        if (c->port > 4) {
+            AiScript(w, c);
+        }
     } else if (SDL_strcmp(table, "volumes") == 0) {
         const WorldVolume *v = (const WorldVolume *)rec;
 
@@ -471,6 +517,39 @@ static void Entry(JsonWriter *w, const char *table, const char *path, const u8 *
             const QuadItem *it = (const QuadItem *)rec;
 
             Jw_Int(w, "id", it->id);
+        } else if (SDL_strcmp(table, "instances") == 0) {
+            /* what it is: the same `kind` for every copy of one object in the world (its record's
+             * place in the pack), its size, and what a car does to it */
+            const QuadInstance *in = (const QuadInstance *)rec;
+            const ThingRecord *r = GETP(in->record);
+            const DestructibleInfo *info = r != NULL ? GETP(r->info) : NULL;
+
+            Jw_BeginArray(w, "quat", 1);
+            Jw_Float(w, NULL, in->quat.x), Jw_Float(w, NULL, in->quat.y);
+            Jw_Float(w, NULL, in->quat.z), Jw_Float(w, NULL, in->quat.w);
+            Jw_EndArray(w);
+            Jw_Int(w, "mode", (s32)in->mode);
+            if (r != NULL) {
+                Jw_Int(w, "kind", (s32)(in->record.h - Port_PtrToHandle(Blob(WorldPack()))));
+                Jw_Int(w, "static", r->isStatic);
+                Jw_Int(w, "model", r->noDraw == 0);
+                Jw_Int(w, "collides", r->collides);
+                if (r->noDraw == 0 && GETP(r->geometry) != NULL) {
+                    const Geometry *g = (const Geometry *)GETP(r->geometry);
+
+                    Jw_BeginArray(w, "min", 1);
+                    Jw_Float(w, NULL, g->bboxMin[0]), Jw_Float(w, NULL, g->bboxMin[1]), Jw_Float(w, NULL, g->bboxMin[2]);
+                    Jw_EndArray(w);
+                    Jw_BeginArray(w, "max", 1);
+                    Jw_Float(w, NULL, g->bboxMax[0]), Jw_Float(w, NULL, g->bboxMax[1]), Jw_Float(w, NULL, g->bboxMax[2]);
+                    Jw_EndArray(w);
+                }
+            }
+            if (info != NULL && r->isStatic == 0) {
+                Jw_Int(w, "shape", info->type);
+                Jw_Int(w, "breaks", info->takesDamage);
+                Jw_Int(w, "health", info->maxHealth);
+            }
         }
     } else if (SDL_strcmp(table, "teleporters") == 0) {
         const Teleporter *t = (const Teleporter *)rec;
@@ -530,6 +609,36 @@ static void Records(JsonWriter *w, VPack *vp, const char *table) {
                 Entry(w, table, path, arr + i * qt->size);
             }
         }
+    }
+    Jw_EndArray(w);
+}
+
+/* `records` of the table "nav": the roads the AI's cars know (Nav.h), a point an entry, `next` the points
+ * it leads to; `first`: where the race's way (each point's `way`, the one after it) begins. */
+static void NavRecords(JsonWriter *w) {
+    const NavData *nav = GETP(WORLD()->nav);
+    u32 i, k;
+
+    Jw_Int(w, "first", nav != NULL ? nav->firstWayPoint : -1);
+    Jw_BeginArray(w, "records", 0);
+    for (i = 0; nav != NULL && i < nav->numNodes; i++) {
+        const NavPoint *n = &GETP(nav->nodes)[i];
+
+        Jw_BeginObject(w, NULL, 1);
+        Vec(w, "pos", &n->pos);
+        Jw_Float(w, "radius", n->radius);
+        Jw_Float(w, "speed", n->speed);
+        Jw_Int(w, "chance", n->chance);
+        Jw_Int(w, "enabled", n->enabled);
+        if (n->type == NAV_TYPE_WAYPOINT) {
+            Jw_Int(w, "way", n->nextWayPoint);
+        }
+        Jw_BeginArray(w, "next", 1);
+        for (k = 0; k < n->numNext; k++) {
+            Jw_Int(w, NULL, GETP(n->next)[k]);
+        }
+        Jw_EndArray(w);
+        Jw_EndObject(w);
     }
     Jw_EndArray(w);
 }
@@ -692,6 +801,21 @@ static int JsonPathOk(const char *path, char *err, size_t errSize) {
     return 0;
 }
 
+struct Geometry *ViewerLevel_ObjectModel(const char *path) {
+    VPack *vp = WorldPack();
+    const char *schema = NULL;
+    char err[200];
+    u8 *rec = NULL;
+    ThingRecord *r;
+
+    if (vp == NULL || !Resolve(vp, path, &rec, &schema, err, sizeof(err)) || rec == NULL ||
+        SDL_strcmp(schema, "QuadInstance") != 0) {
+        return NULL;
+    }
+    r = GETP(((QuadInstance *)rec)->record);
+    return r != NULL && r->noDraw == 0 ? (struct Geometry *)GETP(r->geometry) : NULL;
+}
+
 int ViewerLevel_Dispatch(const char *cmd, const JsonNode *req, JsonWriter *w, int *ok, char *err, size_t errSize) {
     VPack *vp;
 
@@ -763,10 +887,13 @@ int ViewerLevel_Dispatch(const char *cmd, const JsonNode *req, JsonWriter *w, in
         if ((vp = WorldPack()) == NULL) {
             SDL_snprintf(err, errSize, "records needs a world shown (world)");
             *ok = 0;
+        } else if (SDL_strcmp(table, "nav") == 0) {
+            Jw_String(w, "table", table);
+            NavRecords(w);
         } else if (TableNamed(s_tables, SDL_arraysize(s_tables), table, SDL_strlen(table)) == NULL &&
                    TableNamed(s_quadTables, SDL_arraysize(s_quadTables), table, SDL_strlen(table)) == NULL) {
             SDL_snprintf(err, errSize, "records takes table: tileCars, volumes, timers, variables, objectives, "
-                                       "teleporters, tilePaths, tileCreatures, quads, items, fxPoints, instances");
+                                       "teleporters, tilePaths, tileCreatures, quads, items, fxPoints, instances, nav");
             *ok = 0;
         } else {
             Jw_String(w, "table", table);

@@ -4,6 +4,7 @@
  * and obstacle scans run as async events. */
 #include "common.h"
 #include "CarA.h"
+#include "Port_LevelPlay.h"
 #include "AI.h"
 
 #define CAR_THING(car) ((Thing *)(car))
@@ -795,6 +796,13 @@ s32 AI_Car_PrepareNavPath(AICar *ai, s32 from, s32 dest) {
 
     memset(ai->path, 0, sizeof(ai->path));
     ai->pathIndex = 0;
+    /* port: on a level's own race, along its way (Port_Rivals.c) */
+    if (Port_RivalsRace() && GETP(ai->current) != NULL && GETP(GETP(ai->current)->info)->type == AI_TARGET_WAY_POINT &&
+        Port_RaceWay(&CAR_THING(AI_Car_Vehicle(ai))->pos, dest, ai->path, 28)) {
+        ai->pathDest = dest;
+        AI_Car_ClearedNavPoint_800087C8(ai, 1);
+        return 1;
+    }
     point = NavHolder_FindPath(from, dest);
     if (point != NULL) {
         NavHolder_FillPointerArrayPath(point, ai->path, 32);
@@ -993,8 +1001,12 @@ void AI_Car_AsyncHeartbeat(AICar *ai) {
                 }
             }
         }
-        if (repath) {
-            AI_Car_PrepareNavPath(ai, holder, dest);
+        if (repath && !AI_Car_PrepareNavPath(ai, holder, dest) && Port_RivalsAny() &&
+            GETP(target->info)->type == AI_TARGET_NAV_POINT) {
+            /* port: a rival of a level's own that drives about (Port_Rivals.c) picked a place no road leads to:
+             * another, next time */
+            SETP(target->target, NULL);
+            SETP(ai->targetNav, NULL);
         }
         if (GETP(ai->targetThing) != NULL || GETP(ai->targetNav) != NULL) {
             if (ai->base.state == AI_STATE_SPAWNED) {
@@ -1412,6 +1424,9 @@ s8 AI_Car_DetermineTarget(AICar *ai, AIStateSlot *branch, u8 level) {
                 break;
             }
             index = nav->nextWayPoint;
+            if (index == (u32)NavHolder_GetFirstWayPoint()) {
+                break;      /* port: a level's own way may go round (Port_Rivals.c) */
+            }
         }
     }
 
@@ -1814,10 +1829,22 @@ void AI_Car_Heartbeat(AICar *ai) {
             cleared = 1;
             while (cleared && (point = AI_Car_PathPoint(ai, ai->pathIndex)) != NULL) {
                 cleared = 0;
-                if (PSVECSquareDistance(&point->pos, pos) < point->radius * point->radius) {
+                if (PSVECSquareDistance(&point->pos, pos) < point->radius * point->radius ||
+                    Port_RacePassed(pos, point, AI_Car_PathPoint(ai, ai->pathIndex + 1))) {
                     AI_Car_ClearedNavPoint_800087C8(ai, 0);
                     cleared = 1;
                 }
+            }
+            /* port: a race along a level's own route has a way point every few moments: on to the next at once,
+             * where the game's own few let it roll until the next look around */
+            if (point == NULL && Port_RivalsRace() && GETP(ai->current) != NULL &&
+                GETP(GETP(ai->current)->info)->type == AI_TARGET_WAY_POINT && (u32)ai->wayPoint < NavHolder_GetTotalNavPoints()) {
+                NavPoint *next = NavHolder_GetNavPoint(ai->wayPoint);
+                NavPoint *here = ai->pathIndex > 0 && ai->pathIndex <= 32 ? GETP(ai->path[ai->pathIndex - 1]) : NULL;
+
+                SETP(GETP(ai->current)->target, next);
+                SETP(ai->targetNav, next);
+                AI_Car_PrepareNavPath(ai, here != NULL ? here->index : AI_Car_NearestNavPoint(CAR_THING(AI_Car_Vehicle(ai))), next->index);
             }
         }
         /* drop records older than 30 s */
@@ -1858,6 +1885,20 @@ void AI_Car_Heartbeat(AICar *ai) {
         if (ai->weaponTimer != 0 && AI_UpdateTimer(&ai->weaponTimer) == 0) {
             AI_AddEvent(&ai->weaponEvent);
         }
+    }
+}
+
+/* port, testing: HWVX_CARLOG=2 (CarA.c): what an AI car is about. */
+void Port_AICarLog(void *player) {
+    AICar *ai = player;
+    const AIStateSlot *cur = ai != NULL ? GETP(ai->current) : NULL;
+    const NavPoint *p = ai != NULL && ai->pathIndex < 32 ? GETP(ai->path[ai->pathIndex]) : NULL;
+
+    if (ai != NULL) {
+        Port_Log("ailog: goes for %d, way point %d, path %u at %d to %d, stuck %d still %u counter %u low %d obstacle %d state %d",
+                 cur != NULL ? GETP(cur->info)->type : -1, (int)ai->wayPoint, (unsigned)ai->pathIndex, p != NULL ? (int)p->index : -1,
+                 (int)ai->pathDest, (int)ai->stuckTimer, (unsigned)ai->stillFrames, (unsigned)AI_Car_Vehicle(ai)->stuckCounter,
+                 (int)AI_Car_Vehicle(ai)->lowSpeedFlag, GETP(ai->obstacle) != NULL, (int)ai->base.state);
     }
 }
 

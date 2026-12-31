@@ -17,7 +17,10 @@
 #include "viewer_internal.h"
 #include "CarA.h"
 #include "Motion.h"
+#include "Port_Pieces.h"
+#include "versions.h"
 #include "Port_Content.h"
+#include "Port_Cutscene.h"
 #include "Port_Skins.h"
 #include "Port_TexPack.h"
 #include "gx_skin.h"
@@ -54,6 +57,7 @@ typedef int Sock;
 #define SKIN_SLOTS 8            /* the bone slots a skinned level's vertices use (Render_DrawGroupIndexed) */
 #define MAX_LINE (1u << 20)     /* a request line's longest */
 #define PENDING_MS 3000         /* a newcomer's time to say hello while a client is served */
+#define SHEET_MAX 64            /* objects in one sheet (screenshot `objects`) */
 #define WORLD_SETTLE 120        /* frames after the last change a world is drawn at full speed */
 #define WORLD_REDRAW 12         /* and then this often */
 #define STILL_REDRAW 15         /* frames: a still preview is drawn again this often (4 a second at 60) */
@@ -115,6 +119,11 @@ static struct {
     long long shotId;
     int shotHasId;
     int shotWait;               /* frames to draw before it */
+    /* the shot is a sheet of the world's objects instead (`objects`): each in a square tile,
+     * sheetCols to a row, from the top left; NULL: one without a model, its tile empty */
+    Geometry *sheet[SHEET_MAX];
+    int numSheet, sheetCols;
+    f32 sheetTurn;              /* how far each is turned, radians (`turn`, degrees) */
     u32 frame;
     u32 changes;                /* g_viewerChanges as the frame `changedAt` saw it */
     u32 changedAt;              /* the frame since which the scene is as it is */
@@ -1052,6 +1061,89 @@ static f32 Clamp(f32 v, f32 lo, f32 hi) {
     return v < lo ? lo : v > hi ? hi : v;
 }
 
+/* A cutscene of the level shown, played in this view (the `cutscene` command; Port_Cutscene.h): the camera is its
+ * while it runs, and back where it was after. */
+static struct {
+    int on;
+    CamSnap before;
+    u64 last;
+    int shot;
+    f32 at;
+    char name[64];
+} s_cut;
+
+static void CamRestore(const CamSnap *c) {
+    s.yaw = c->yaw, s.pitch = c->pitch, s.distance = c->distance, s.fov = c->fov, s.flySpeed = c->flySpeed;
+    s.target = c->target, s.flyPos = c->flyPos;
+    s.fly = c->fly, s.spin = c->spin;
+}
+
+static void CamLook(const f32 *eye, const f32 *look, f32 fov) {
+    f32 x = look[0] - eye[0], y = look[1] - eye[1], z = look[2] - eye[2], len = (f32)sqrt(x * x + y * y + z * z);
+
+    if (len < 0.01f) {
+        z = len = 1.0f;
+    }
+    s.fly = 1;
+    s.spin = 0;
+    s.flyPos.x = eye[0], s.flyPos.y = eye[1], s.flyPos.z = eye[2];
+    s.yaw = (f32)atan2(-x, -z);
+    s.pitch = (f32)asin(Clamp(-y / len, -1.0f, 1.0f));
+    s.distance = len;
+    s.target.x = look[0], s.target.y = look[1], s.target.z = look[2];
+    s.fov = fov;
+    if (s.flySpeed <= 0.0f) {
+        s.flySpeed = 60.0f;
+    }
+}
+
+static void CutsceneStop(void) {
+    if (s_cut.on) {
+        s_cut.on = 0;
+        CamRestore(&s_cut.before);
+        g_viewerChanges++;
+    }
+    Port_CutscenePreview(-1, 0, 0);
+}
+
+/* A frame of it. */
+static void CutsceneStep(void) {
+    u64 now = SDL_GetTicksNS();
+    f32 eye[3], look[3], fov;
+
+    if (!s_cut.on) {
+        return;
+    }
+    if (Port_CutsceneView((f32)((f64)(now - s_cut.last) * 1e-9), eye, look, &fov, &s_cut.shot, &s_cut.at)) {
+        CamLook(eye, look, fov);
+        g_viewerChanges++;
+    } else {
+        CutsceneStop();
+    }
+    s_cut.last = now;
+}
+
+/* cutscene: `name` one of the level's, from `shot` on (0), `one`: that shot only. No name: stop. */
+static int CmdCutscene(const JsonNode *req, char *err, size_t errSize) {
+    const char *name = Json_GetString(req, "name", NULL);
+    int which = name != NULL ? Port_CutsceneByName(name) : -1;
+
+    CutsceneStop();
+    if (name == NULL) {
+        return 1;
+    }
+    if (which < 0 || !Port_CutscenePreview(which, (int)Json_GetInt(req, "shot", 0), Json_GetBool(req, "one", 0))) {
+        SDL_snprintf(err, errSize, "cutscene: the level shown has none called %s", name);
+        return 0;
+    }
+    CamSave(&s_cut.before);
+    s_cut.on = 1;
+    s_cut.last = SDL_GetTicksNS();
+    SDL_strlcpy(s_cut.name, name, sizeof(s_cut.name));
+    CutsceneStep();
+    return 1;
+}
+
 static int CamSane(const CamSnap *before) {
     const f32 lim = 1e7f;   /* (not "far": a macro in the Windows headers) */
     int k;
@@ -1294,6 +1386,13 @@ static void WriteCamera(JsonWriter *w) {
     Jw_Float(w, NULL, s.target.z);
     Jw_EndArray(w);
     Jw_Bool(w, "spin", s.spin);
+    if (s_cut.on) {
+        Jw_BeginObject(w, "cutscene", 1);
+        Jw_String(w, "name", s_cut.name);
+        Jw_Int(w, "shot", s_cut.shot);
+        Jw_Float(w, "at", s_cut.at);
+        Jw_EndObject(w);
+    }
     Jw_String(w, "mode", s.fly ? "fly" : "orbit");
     PlaceCamera();
     Jw_BeginArray(w, "pos", 1);
@@ -1764,6 +1863,8 @@ static void Dispatch(const JsonNode *req) {
 
         Jw_Int(&w, "protocol", PROTOCOL_VERSION);
         Jw_String(&w, "app", "HWVX-SDL viewer");
+        Jw_String(&w, "version", Port_VersionName());
+        Jw_Int(&w, "edition", PORT_EDITION);
         Jw_String(&w, "data", g_port.dataDir);
         Jw_String(&w, "release", releases[Port_DataRelease() < 3 ? Port_DataRelease() : 0]);
         Jw_String(&w, "renderer", g_gxr->name);
@@ -1924,6 +2025,10 @@ static void Dispatch(const JsonNode *req) {
         } else {
             WriteCamera(&w);
         }
+    } else if (SDL_strcmp(cmd, "cutscene") == 0) {
+        if ((ok = CmdCutscene(req, err, sizeof(err))) != 0) {
+            WriteCamera(&w);
+        }
     } else if (SDL_strcmp(cmd, "skin") == 0) {
         ok = CmdSkin(&w, req, err, sizeof(err));
     } else if (SDL_strcmp(cmd, "background") == 0) {
@@ -1957,6 +2062,21 @@ static void Dispatch(const JsonNode *req) {
         } else if (!ShotPathOk(path, err, sizeof(err))) {
             ok = 0;
         } else {
+            const JsonNode *objs = Json_Get(req, "objects");
+            int k;
+
+            s.numSheet = 0;
+            for (k = 0; ViewerWorld_Active() && objs != NULL && objs->type == JSON_ARRAY && k < (int)objs->count &&
+                        k < SHEET_MAX; k++) {
+                const JsonNode *o = Json_At(objs, k);
+
+                s.sheet[s.numSheet++] = o->type == JSON_STRING ? ViewerLevel_ObjectModel(o->string) : NULL;
+            }
+            s.sheetTurn = (f32)Json_GetNumber(req, "turn", 35.0) * 0.017453292f;
+            s.sheetCols = (int)Json_GetInt(req, "cols", 6);
+            if (s.sheetCols < 1 || s.sheetCols > SHEET_MAX) {
+                s.sheetCols = 6;
+            }
             /* answered once the next frame is drawn, with what it shows */
             s.shotPath = SDL_strdup(path);
             s.shotHasId = idNode != NULL && idNode->type == JSON_NUMBER;
@@ -2110,10 +2230,19 @@ static void Dispatch(const JsonNode *req) {
          * image pixel x, y from the camera (`range`, default 20000); or straight down at
          * `down` [x, z] (from the collision's top) */
         const JsonNode *from = Json_Get(req, "from"), *to = Json_Get(req, "to"), *down = Json_Get(req, "down");
-        const JsonNode *x = Json_Get(req, "x"), *y = Json_Get(req, "y");
+        const JsonNode *x = Json_Get(req, "x"), *y = Json_Get(req, "y"), *but = Json_Get(req, "but");
         Vector4 a __attribute__((aligned(16))), b __attribute__((aligned(16)));
         f32 lo[3], hi[3], t = 1.0f;
         int have = 1;
+
+        /* `but` [x, y, z]: not the piece of the level's own scenery that stands there */
+        if (but != NULL && but->type == JSON_ARRAY && but->count == 3) {
+            f32 at[3] = { (f32)Json_At(but, 0)->number, (f32)Json_At(but, 1)->number, (f32)Json_At(but, 2)->number };
+
+            Port_PiecesLeaveOut(at);
+        } else {
+            Port_PiecesLeaveOut(NULL);
+        }
 
         SDL_zero(a);
         SDL_zero(b);
@@ -2152,6 +2281,24 @@ static void Dispatch(const JsonNode *req) {
             /* clipped to the collision grid (a far-out point hangs the game's routine) */
             int hit = ViewerWorld_RayHits(&a, &b, &t);
 
+            /* a camera in a wall or under the ground: a ray that begins in what is solid stops where it begins, or
+             * finds nothing. From further along it, then, till it is out */
+            if (x != NULL && from == NULL && down == NULL) {
+                f32 len = sqrtf((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z));
+                int tries;
+
+                for (tries = 0; tries < 80 && len > 100.0f && (!hit || t * len < 0.5f); tries++) {
+                    f32 on = 20.0f / len;
+
+                    a.x += (b.x - a.x) * on;
+                    a.y += (b.y - a.y) * on;
+                    a.z += (b.z - a.z) * on;
+                    len -= 20.0f;
+                    t = 1.0f;
+                    hit = ViewerWorld_RayHits(&a, &b, &t);
+                }
+                hit = hit && t * len >= 0.5f;
+            }
             Jw_Bool(&w, "hit", hit);
             if (hit) {
                 Jw_BeginArray(&w, "point", 1);
@@ -2544,6 +2691,75 @@ static void Poll(void) {
 }
 
 /* The frame just drawn, before it is copied to the window (the copy clears it). */
+/* A sheet's tiles: the side of one in pixels, in an image w x h. */
+static int SheetTile(int w, int h) {
+    int rows = (s.numSheet + s.sheetCols - 1) / s.sheetCols;
+    int a = w / s.sheetCols, b = h / (rows > 0 ? rows : 1);
+
+    return a < b ? a : b;
+}
+
+/* The sheet's objects, each turned a little and seen from a little above, at the size that
+ * fills its tile: models a hand's breadth from the camera, scaled, so nothing of the world
+ * (fog, draw distance) comes into it. */
+static void DrawSheet(void) {
+    const f32 D = 20.0f, cy = (f32)cos(s.sheetTurn), sy = (f32)sin(s.sheetTurn), cp = 0.921f, sp = 0.391f;
+    Camera *c = s.camera;
+    Vector4 *dir = &c->dir, *up = &c->up, *rt = &c->right;
+    f32 tanX, tanY, half;
+    int w, h, tile, i, k;
+
+    Render_StateFogEnable(0);
+    GX_DrawEfbSize(&w, &h);
+    ViewExtents(w, h, &tanX, &tanY);
+    tile = SheetTile(w, h);
+    half = D * tanY * (f32)tile / (f32)h;       /* half a tile, at distance D */
+    for (i = 0; i < s.numSheet; i++) {
+        Geometry *g = s.sheet[i];
+        f32 mid[3], r = 0.0f, x, y, scale;
+        Matrix4 *m;
+
+        if (g == NULL) {
+            continue;
+        }
+        for (k = 0; k < 3; k++) {
+            f32 e = 0.5f * (g->bboxMax[k] - g->bboxMin[k]);
+
+            mid[k] = 0.5f * (g->bboxMax[k] + g->bboxMin[k]);
+            r += e * e;
+        }
+        r = (f32)sqrt(r);
+        if (!(r > 1e-3f) || r > 1e6f) {
+            continue;
+        }
+        scale = 0.93f * half / r;
+        x = D * tanX * (2.0f * ((f32)(i % s.sheetCols) + 0.5f) * (f32)tile / (f32)w - 1.0f);
+        y = D * tanY * (1.0f - 2.0f * ((f32)(i / s.sheetCols) + 0.5f) * (f32)tile / (f32)h);
+        m = NextMatrix();
+        for (k = 0; k < 3; k++) {
+            /* the model's axis k, turned (yaw), then tipped toward the camera: across, up, near */
+            f32 a = k == 0 ? cy : k == 2 ? sy : 0.0f, z = k == 0 ? -sy : k == 2 ? cy : 0.0f, u = k == 1 ? 1.0f : 0.0f;
+            f32 b = cp * u - sp * z, n = sp * u + cp * z;
+
+            m->v[k].x = scale * (-a * rt->x + b * up->x - n * dir->x);
+            m->v[k].y = scale * (-a * rt->y + b * up->y - n * dir->y);
+            m->v[k].z = scale * (-a * rt->z + b * up->z - n * dir->z);
+            m->v[k].w = 0.0f;
+        }
+        m->v[3].x = c->pos.x + D * dir->x - x * rt->x + y * up->x;
+        m->v[3].y = c->pos.y + D * dir->y - x * rt->y + y * up->y;
+        m->v[3].z = c->pos.z + D * dir->z - x * rt->z + y * up->z;
+        for (k = 0; k < 3; k++) {
+            m->v[3].x -= mid[k] * m->v[k].x;
+            m->v[3].y -= mid[k] * m->v[k].y;
+            m->v[3].z -= mid[k] * m->v[k].z;
+        }
+        m->v[3].w = 1.0f;
+        Gfx_DrawGeometry_MatrixNotCached((s32)HND(g), (s32)HND(m));
+        s.drawn++;
+    }
+}
+
 static void SaveShot(void) {
     int w = 0, h = 0, ok = 0;
     SDL_Surface *surf;
@@ -2578,6 +2794,9 @@ static void SaveShot(void) {
         Jw_Int(&jw, "width", w);
         Jw_Int(&jw, "height", h);
         Jw_Int(&jw, "drawn", s.drawn);
+        if (s.numSheet > 0) {
+            Jw_Int(&jw, "tile", SheetTile(w, h));
+        }
     } else {
         Jw_String(&jw, "error", err);
     }
@@ -2587,6 +2806,7 @@ static void SaveShot(void) {
     SDL_DestroySurface(surf);
     SDL_free(s.shotPath);
     s.shotPath = NULL;
+    s.numSheet = 0;
 }
 
 /* ---- the game's side ------------------------------------------------------- */
@@ -2745,6 +2965,7 @@ s32 Port_ViewerFrame(void) {
     ProcessManager_Heartbeat(0);
     FileStreaming_HeartBeat();
     ShaderHolder_Heartbeat();
+    CutsceneStep();
     if (g_viewerChanges != s.changes) {
         s.changes = g_viewerChanges;
         s.changedAt = s.frame;
@@ -2789,6 +3010,11 @@ s32 Port_ViewerFrame(void) {
         static const GXColor black = { 0, 0, 0, 0 };
 
         m_clearColor = black;   /* the game's (Render_.c); the hub's sky covers it */
+        if (s.shotPath != NULL && s.numSheet > 0) {
+            static const GXColor sheet = { 38, 41, 51, 255 };
+
+            m_clearColor = sheet;
+        }
     } else {
         m_clearColor = s.background;
     }
@@ -2817,7 +3043,11 @@ s32 Port_ViewerFrame(void) {
         s.numMatrices = 0;
         s.drawn = 0;
         s.numDrawnGeom = 0;
-        ViewerWorld_Draw();
+        if (s.shotPath != NULL && s.numSheet > 0) {
+            DrawSheet();
+        } else {
+            ViewerWorld_Draw();
+        }
         any = 0;
         if (s_frameNext && ViewerWorld_Bounds(min, max)) {
             Frame(min, max);
@@ -2836,6 +3066,19 @@ s32 Port_ViewerFrame(void) {
         Frame(min, max);
         s_frameNext = 0;
     }
+    if (s.shotPath != NULL && s.numSheet > 0) {
+        /* a sheet: nothing of the world, and not shown to the browser */
+        s.shotWait--;
+        Gfx_EndScene();
+        if (s.shotWait <= 0) {
+            SaveShot();
+        }
+        Gfx_FlipBuffers();
+        Performance_End();
+        s.changedAt = s.frame;
+        s.frame++;
+        return 1;
+    }
     ProcessManager_Render(1);
     if (s.shotPath != NULL && s.shotWait > 0) {
         s.shotWait--;   /* a frame first: the camera framed, the buffers built */
@@ -2843,7 +3086,9 @@ s32 Port_ViewerFrame(void) {
     if ((s.shotPath != NULL && s.shotWait == 0) || ViewerFrames_On()) {
         /* the frame read back between its draws and the display copy (which clears it) */
         Gfx_EndScene();
-        ViewerWorld_Overlays(s.fov);
+        if (!s_cut.on) {
+            ViewerWorld_Overlays(s.fov);
+        }
         if (s.shotPath != NULL && s.shotWait == 0) {
             SaveShot();
         }
@@ -2852,7 +3097,9 @@ s32 Port_ViewerFrame(void) {
         Performance_End();
     } else if (ViewerWorld_Active()) {
         Gfx_EndScene();
-        ViewerWorld_Overlays(s.fov);
+        if (!s_cut.on) {
+            ViewerWorld_Overlays(s.fov);
+        }
         Gfx_FlipBuffers();
         Performance_End();
     } else {

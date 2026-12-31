@@ -288,7 +288,7 @@ impl Manifest {
         let rx = res();
         let known = [
             "$schema", "format_version", "id", "name", "version", "author", "description", "releases", "after", "cars", "items",
-            "tracks", "patches", "recipes", "sounds", "music",
+            "tracks", "patches", "recipes", "sounds", "music", "needs",
         ];
         for k in obj.keys() {
             if !known.contains(&k.as_str()) {
@@ -303,6 +303,9 @@ impl Manifest {
         self.get_str(&d, "version", "the mod", true, None);
         self.get_str(&d, "author", "the mod", false, None);
         self.get_str(&d, "description", "the mod", false, None);
+        if d.get("needs").is_some_and(|n| n.as_u64().is_none_or(|n| n > 100_000)) {
+            self.err("needs", "the edition of the game it needs, a number (src/port/versions.h)");
+        }
         let all: Vec<Value> = RELEASES.iter().map(|r| Value::from(*r)).collect();
         let rel = d.get("releases").cloned().unwrap_or(Value::Array(all.clone()));
         let rel = match rel.as_array() {
@@ -339,8 +342,22 @@ impl Manifest {
                     continue;
                 };
                 for k in eo.keys() {
-                    if !["extends", "name", "thumbnail", "unlocked", "patch", "recipes", "sounds"].contains(&k.as_str()) {
+                    if !["extends", "name", "thumbnail", "unlocked", "patch", "recipes", "sounds"].contains(&k.as_str())
+                        && !(kind == "cars" && ["model", "skins"].contains(&k.as_str()))
+                    {
                         self.err(&format!("{w}.{k}"), "isn't a member of an entry");
+                    }
+                }
+                // a car's own model and the folder of its skins (src/game/Port_CarModel.c)
+                for (k, what) in [("model", "a .glb inside the mod"), ("skins", "a folder inside the mod")] {
+                    if let Some(s) = self.get_str(e, k, &w, false, None) {
+                        let plain = !s.is_empty() && !s.contains(['\\', ':']) && s.split('/').all(|p| !p.is_empty() && !p.starts_with('.'));
+                        let at = self.dir.join(&s);
+                        if !plain || (k == "model" && !s.to_ascii_lowercase().ends_with(".glb")) {
+                            self.err(&format!("{w}.{k}"), what);
+                        } else if if k == "model" { !at.is_file() } else { !at.is_dir() } {
+                            self.err(&format!("{w}.{k}"), &format!("{s}: no such {} in the mod", if k == "model" { "file" } else { "folder" }));
+                        }
                     }
                 }
                 let ext = self.get_str(e, "extends", &w, true, Some(regex));
@@ -426,9 +443,30 @@ impl Manifest {
                         &format!("{w}.worldPack"),
                         "a world pack is game data: package the level file (\"level\", tools/xdl_level.py mod) instead",
                     );
-                } else if !["extends", "name", "thumbnail", "unlocked", "world", "level"].contains(&k.as_str()) {
-                    self.err(&format!("{w}.{k}"), "isn't a member of a track (extends, name, thumbnail, unlocked, world, level)");
+                } else if !["extends", "name", "thumbnail", "unlocked", "world", "level", "daylight", "weather", "lights", "walls", "pieces", "roads", "routes", "rivals", "medals", "cutscenes"].contains(&k.as_str()) {
+                    self.err(&format!("{w}.{k}"), "isn't a member of a track (extends, name, thumbnail, unlocked, world, level, daylight, weather, lights, walls, pieces, roads, routes, rivals, medals, cutscenes)");
                 }
+            }
+            // how it is lit, for a track without a level file (a level file says its own)
+            if let Err(m) = crate::level::daylight(e) {
+                self.err(&w, &m);
+            }
+            if let Err(m) = crate::level::weather(e) {
+                self.err(&w, &m);
+            }
+            if let Some(l) = eo.get("lights") {
+                let named = l.as_array().map(|a| a.iter().enumerate().map(|(i, v)| (i.to_string(), v.clone())).collect::<serde_json::Map<_, _>>());
+                let bad = match named {
+                    Some(o) => crate::level::lights(&serde_json::json!({"lights": o})).err(),
+                    None => Some("lights: a list of {pos, color, reach, strength, glow}".to_string()),
+                };
+                if let Some(m) = bad {
+                    self.err(&w, &m);
+                }
+            }
+            // walls, roads and rivals, medals
+            if let Some(m) = crate::level_play::check_track(eo) {
+                self.err(&w, &m);
             }
             let lvl = self.get_str(e, "level", &w, false, None);
             if let Some(l) = lvl.filter(|l| !l.is_empty())
