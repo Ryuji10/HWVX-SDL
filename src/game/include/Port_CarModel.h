@@ -19,9 +19,31 @@ int Port_CarModelHas(const struct DataPack *pack);
 void Port_CarModelSkins(struct DataPack *pack, unsigned number);
 /* 1: the car this CarAInfo is of has a model of its own. */
 int Port_CarModelIs(const void *info);
-/* Where that model has its lamps (objects named "Headlight" and "Taillight"), as Port_LightsCars.inc has a car's: x
- * from the middle, y, z; in the space its bones are in. 0: it says nothing of them. */
-int Port_CarModelLamps(const void *info, float front[2][3], float back[2][3]);
+/* Where that model has its lamps in front (back 1: behind), by its objects' names or its setup, as Port_LightsCars.inc has a
+ * car's: x from the middle, y, z; in the space its bones are in. How many of a side, 1 or 2 (then at[1] is at[0] again);
+ * 0: it says nothing of them, -1: it has none. */
+int Port_CarModelLamps(const void *info, int back, float at[2][3]);
+
+/* How large the flame, sparks or ribbon is that one of the car's triggers sets off, by its setup; 0: it isn't one of those. */
+struct SlaveTrigger;
+float Port_CarModelSize(const struct SlaveTrigger *trigger);
+
+/* ---- while one is worked on (HWVX Editor's Mods page: src/port/viewer_car.c) */
+
+enum { PORT_CAR_EXHAUSTS = 8, PORT_CAR_TRAILS = 4 };
+
+/* 1: from now on a model is kept as it was read, so that Port_CarModelPackLoaded with another "setup" and the pack as it was
+ * before makes it anew at once. */
+void Port_CarModelWorkshop(int on);
+/* Why that one can't be used, or NULL. */
+const char *Port_CarModelWhy(const char *path);
+/* A skin's pictures (0.png, 1.png, ... in dir) on it; NULL: its own. */
+void Port_CarModelDress(const struct DataPack *pack, const char *dir);
+/* Where everything on it is now, in the model's space, what its materials are, and the way from that space to the car's
+ * ("shift"), into the object being written. bones: its bones at rest. topper: where Port_CarRoof has one, in the car's space, or NULL. 0: no model. */
+struct JsonWriter;
+struct CarAInfo;
+int Port_CarModelReport(const struct CarAInfo *ci, const Matrix4 *bones, const float *topper, struct JsonWriter *w);
 
 /* ---- a wheel alone (Port_Rims.c) */
 

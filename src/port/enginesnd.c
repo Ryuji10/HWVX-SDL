@@ -23,7 +23,8 @@
  * folder with a car's name in engines/ of the preferences folder, or of extras/
  * where the program is, replaces them: files named "idle 900.wav",
  * "on 3000.wav", "off 3000.wav" (.wav or .ogg; the number is the engine speed
- * the recording was made at), each a loop; and "jet 9000.wav" for a turbine.
+ * the recording was made at), each a loop; and "jet 9000.wav" for a turbine. A car
+ * of a mod's has its own from the mod ("engine", Port_Mods.c).
  *
  * Where a sound is heard from, how loud and how high by its motion is the
  * game's: the mixer (ax.c) asks for an engine's samples in place of those of
@@ -50,6 +51,8 @@ typedef struct Loop {
 
 typedef struct Bank {
     char car[64];
+    char *own;                      /* a mod's: its folder or .ogg */
+    char *file;                     /* that .ogg, to be read into data */
     const unsigned char *data;      /* in the program; NULL: a folder's */
     size_t size;
     char *folder;
@@ -165,7 +168,7 @@ static int LoadPacked(Bank *b) {
             if ((p = SDL_strstr(c, "pops:")) != NULL) b->pops = (float)SDL_atof(p + 5);
         } else if (SDL_strncasecmp(c, "loops=", 6) == 0) {
             for (p = c + 6; b->n < MAX_LOOPS && SDL_sscanf(p, " %7[a-z]:%d:%d:%d:%d%n", kind, &rpm, &cycles, &at, &len, &used) == 5; p += used) {
-                if ((own == 0 || KindOf(kind) != JET) && at >= 0 && len > 64 && at + len <= n && rpm > 0 && cycles > 0) {
+                if ((own == 0 || KindOf(kind) != JET) && at >= 0 && len > 64 && len <= n && at <= n - len && rpm > 0 && cycles > 0) {
                     Loop l = { (float)rpm, (float)cycles, len, (int)info.sample_rate, KindOf(kind), pcm + at };
 
                     b->loops[b->n++] = l;
@@ -275,13 +278,19 @@ static int SDLCALL LoadThread(void *arg) {
             Port_Log(b->n > 0 ? "engines: %s: a turbine for the car's own motor" : "engines: %s has no recordings to use", b->folder);
         }
     }
-    if (motor == 0 && b->data != NULL) {
+    if (motor == 0 && b->file != NULL) {
+        if ((b->data = SDL_LoadFile(b->file, &b->size)) == NULL || !LoadPacked(b)) {
+            Port_Log("engines: %s has no recordings to use", b->file);
+        }
+        SDL_free((void *)b->data);
+        b->data = NULL;
+    } else if (motor == 0 && b->data != NULL) {
         LoadPacked(b);
     }
     if (b->n > 0) {
         Index(b);
     }
-    SDL_SetAtomicInt(&b->ready, b->numOn > 0 && b->red > b->idle ? 1 : -1);
+    SDL_SetAtomicInt(&b->ready, b->numOn > 0 && b->idle > 0.0f && b->red > b->idle ? 1 : -1);
     return 0;
 }
 
@@ -298,16 +307,17 @@ static char *FolderIn(char *root, const char *car) {
     return path;
 }
 
-int Port_EngineFind(const char *car) {
+int Port_EngineFind(const char *car, const char *own) {
     Bank *b;
     SDL_Thread *t;
+    SDL_PathInfo info;
     int i;
 
     if (car == NULL) {
         return -1;
     }
     for (i = 0; i < s_numBanks; i++) {
-        if (SDL_strcasecmp(s_banks[i].car, car) == 0) {
+        if (SDL_strcasecmp(s_banks[i].car, car) == 0 && SDL_strcmp(s_banks[i].own != NULL ? s_banks[i].own : "", own != NULL ? own : "") == 0) {
             return SDL_GetAtomicInt(&s_banks[i].ready) >= 0 ? i : -1;
         }
     }
@@ -316,7 +326,8 @@ int Port_EngineFind(const char *car) {
     }
     b = &s_banks[s_numBanks];
     SDL_strlcpy(b->car, car, sizeof(b->car));
-    for (i = 0; i < (int)SDL_arraysize(s_engineFiles); i++) {
+    b->own = own != NULL ? SDL_strdup(own) : NULL;
+    for (i = 0; own == NULL && i < (int)SDL_arraysize(s_engineFiles); i++) {
         if (SDL_strcasecmp(s_engineFiles[i].car, car) == 0) {
             b->data = s_engineFiles[i].data;
             b->size = (size_t)(s_engineFiles[i].end - s_engineFiles[i].data);
@@ -326,7 +337,14 @@ int Port_EngineFind(const char *car) {
     if (b->folder == NULL) {
         b->folder = FolderIn(Port_ExtrasDir(), car);
     }
-    if (b->folder == NULL && b->data == NULL) {
+    if (own != NULL && SDL_GetPathInfo(own, &info)) {
+        if (info.type != SDL_PATHTYPE_DIRECTORY) {
+            b->file = SDL_strdup(own);
+        } else if (b->folder == NULL && SDL_asprintf(&b->folder, "%s/", own) < 0) {
+            b->folder = NULL;
+        }
+    }
+    if (b->folder == NULL && b->data == NULL && b->file == NULL) {
         SDL_SetAtomicInt(&b->ready, -1);
     } else if ((t = SDL_CreateThread(LoadThread, "engine", b)) != NULL) {
         SDL_DetachThread(t);
@@ -334,7 +352,7 @@ int Port_EngineFind(const char *car) {
         LoadThread(b);
     }
     s_numBanks++;
-    return b->folder != NULL || b->data != NULL ? s_numBanks - 1 : -1;
+    return b->folder != NULL || b->data != NULL || b->file != NULL ? s_numBanks - 1 : -1;
 }
 
 /* ---- running ------------------------------------------------------------------------ */

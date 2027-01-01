@@ -5,14 +5,15 @@
  * times its pitch. With the port's engine sounds on, the first one's source plays
  * the port's engine for that car, at one volume and with no pitch of its own (the
  * game still places it: distance, side, the shift in pitch of a car going past),
- * and the second is silent. A car without recordings (a mod's) keeps the
- * game's. */
+ * and the second is silent. A mod's car has what its "engine" names (Port_Mods.c),
+ * and the game's loops without one. */
 #include <SDL3/SDL.h>
 
 #include "common.h"
 #include "CarA.h"
 #include "Port_BattleAI.h"
 #include "Port_CarEngine.h"
+#include "Port_Mods.h"
 #include "Port_Skins.h"
 #include "../port/enginesnd.h"
 
@@ -27,13 +28,21 @@ static int Slot(const CarA *car) {
 
 void Port_CarEngineInit(CarA *car) {
     int slot = Slot(car), bank, engine;
+    const void *info = GETP(car->vehicleIface);
+    const char *as;
+    char *own = NULL;
 
     if (slot < 0) {
         return;
     }
     s_of[slot].engine = 0;
-    if (!Port_EngineSounds() || (bank = Port_EngineFind(Port_CarFolderName(GETP(car->vehicleIface)))) < 0 ||
-        (engine = Port_EngineStart(bank)) < 0) {
+    if (!Port_EngineSounds()) {
+        return;
+    }
+    as = Port_ModsCarEngine(Port_CarPackOf(info), &own);
+    bank = Port_EngineFind(as != NULL ? as : Port_CarFolderName(info), own);
+    SDL_free(own);
+    if (bank < 0 || (engine = Port_EngineStart(bank)) < 0) {
         return;
     }
     s_of[slot].engine = engine + 1;

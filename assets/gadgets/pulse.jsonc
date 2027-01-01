@@ -1,4 +1,4 @@
-// A gadget made with HWVX Editor. What each line does: src/game/Port_Gadgets.c in the port's source.
+// The Pulse Blaster: two bolts at once, far and fast. What each line does: src/game/Port_Gadgets.c; tools/gadgets/arsenal.py made the model.
 {
   "format_version": 1,
   "name": "Pulse Blaster",
@@ -6,15 +6,12 @@
   "model": "pulse.glb",
   "icon": "pulse-icon.png",
   "picture": "pulse.png",
-  "scale": 5.1,
-  "turn": 0,
-  "place": [0, 0, 0],
   "shots": 12,
   "max_shots": 24,
-  "reload": 0.5,
-  "kick": 0.8,
+  "aim": { "part": "gun", "up_down": 10 },
   "fire": {
-    "from": "Muzzle",
+    "at": 0.02,
+    "from": "muzzle",
     "burst": [2, 0.12],
     "count": 1,
     "spread": [0.6, 0.6],
@@ -29,12 +26,18 @@
     "flash": 1.1,
     "smoke": 0
   },
-  "hit_sound": { "file": "fx/pellet-hit.wav", "volume": 0.25, "far": 300 },
+  "hit_sound": { "file": "fx/pellet-hit.wav", "volume": 0.25, "far": 300, "mix": [
+    { "item": 5, "sound": 5, "speed": 0.8, "volume": 0.8 },
+    { "item": 9, "sound": 0, "speed": 0.8, "volume": 0.5, "length": 0.35, "fade": 0.25 }] },
   "rivals": { "near": 0, "far": 450, "angle": 15 },
   "sounds": [
-    { "clip": "fire", "at": 0.0, "file": "fx/blaster.wav", "volume": 0.65, "far": 700 },
-    { "clip": "fire", "at": 0.12, "file": "fx/blaster.wav", "volume": 0.65, "far": 700 },
-    { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300 },
-    { "clip": "stow", "at": 0, "file": "fx/in.wav", "volume": 0.5, "far": 300 }
+    { "clip": "fire", "at": 0, "file": "fx/blaster.wav", "volume": 0.62, "far": 700 },
+    { "clip": "fire", "at": 0.12, "file": "fx/blaster.wav", "volume": 0.62, "far": 700 },
+    { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300, "mix": [
+      { "item": 3, "sound": 0, "speed": 0.4, "volume": 0.6 },
+      { "item": 7, "sound": 1, "speed": 0.62, "volume": 0.8, "at": 0.12, "length": 0.85, "fade": 0.3 }] },
+    { "clip": "stow", "at": 0, "file": "fx/in.wav", "volume": 0.5, "far": 300, "mix": [
+      { "item": 5, "sound": 8, "speed": 0.9, "volume": 0.7, "length": 0.5, "fade": 0.35 },
+      { "item": 3, "sound": 0, "speed": 0.52, "volume": 0.6, "back": 1 }] }
   ]
 }

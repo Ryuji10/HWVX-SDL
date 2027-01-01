@@ -657,6 +657,9 @@ s32 FileStreaming_LoadDataPack(void *name, s32 type, u32 id, s8 threaded) {
     if (type >= 11 || (g_bLoadingThreadRunning && threaded)) {
         return -1;
     }
+    if (!threaded) {
+        Port_GadgetPackWanted((u32)type, id);   /* port: what the sounds of its own gadgets are mixed from, once (Port_Gadgets.c) */
+    }
     if (g_StreamingDataPacks[type] == NULL) {
         FileStreaming_Initialize();
     }

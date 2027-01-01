@@ -123,13 +123,16 @@ _PW = {}
 
 
 def _trivial(a, min_distinct):
-    """Rows of few distinct bytes, or arithmetic progressions of 1, 2 or 4-byte values."""
+    """Rows of few distinct bytes, arithmetic progressions of 1, 2 or 4-byte values, or 2-byte values that never
+    move by more than 8 (a list of triangles whose corners are numbered as they come: the same in anybody's model)."""
     s = np.sort(a, axis=1)
     out = ((s[:, 1:] != s[:, :-1]).sum(axis=1) + 1) < min_distinct
     a = np.ascontiguousarray(a)
     for dt in ("u1", ">u2", "<u2", ">u4", "<u4"):
         v = a.view(dt).astype(np.int64)
         out |= (np.diff(v, 2, axis=1) == 0).all(axis=1)
+        if dt[1:] == "u2":
+            out |= (np.abs(np.diff(v, axis=1)) <= 8).all(axis=1)
     return out
 
 
@@ -357,20 +360,27 @@ def _objects(pk, blob, schemas, base_id):
     for i in range(min(n, 0x1000)):
         o = blob.target(tab + 8 * i)
         if o is not None:
-            todo.append((f"{base_id}/{root}/{i}", root, o))
+            todo.append((f"{base_id}/{root}/{i}", root, o, False))
     seen = set()
     while todo:
-        oid, sname, off = todo.pop(0)
+        oid, sname, off, again = todo.pop(0)
         size = int(schemas.s[sname]["x-size"], 16)
-        if (sname, off) in seen or off + size > len(blob.d):
+        if not again and (sname, off) in seen or off + size > len(blob.d):
             continue
         seen.add((sname, off))
         objs[oid] = sname
-        for f, (fo, prim, count, target) in schemas.fields(sname).items():
+        fields, counts = schemas.fields(sname), schemas.counts(sname)
+        for f, (fo, prim, count, target) in fields.items():
             if target is not None:
                 t = blob.target(off + fo)
                 if t is not None:
-                    todo.append((f"{oid}/{f}", target, t))
+                    todo.append((f"{oid}/{f}", target, t, False))
+                    # a list: each of its entries by its number too (the first is the one above)
+                    num = next((c for c, of in counts.items() if f in of), None)
+                    if num in fields and target in schemas.s:
+                        each = int(schemas.s[target]["x-size"], 16)
+                        for i in range(min(blob.u32(off + fields[num][0]), 64)):
+                            todo.append((f"{oid}/{f}/{i}", target, t + i * each, True))
             elif prim is not None:
                 code, sz, _ = XS.PRIM[prim]
                 cnt = count or 1
@@ -698,6 +708,53 @@ class Manifest:
     def err(self, where, msg):
         self.errors.append(f"mod.jsonc: {where}: {msg}")
 
+    def _setup(self, v, w):
+        """A car's "setup" (the twin of tools/xdlrs/src/modcheck/setup.rs)."""
+        def place(x):
+            return isinstance(x, list) and len(x) == 3 and all(
+                isinstance(n, (int, float)) and not isinstance(n, bool) and abs(n) <= 60 for n in x)
+
+        def number(x):
+            return isinstance(x, (int, float)) and not isinstance(x, bool) and 0.2 <= x <= 5
+
+        def sized(x):
+            return place(x) or isinstance(x, list) and len(x) == 4 and place(x[:3]) and number(x[3])
+
+        def hexa(x, n):
+            return isinstance(x, str) and re.fullmatch("[0-9A-Fa-f]{%d}" % n, x) is not None
+
+        lists = {"headlights": 2, "taillights": 2, "exhausts": 8, "trails": 4}
+        if not isinstance(v, dict):
+            return self.err(w, "isn't an object")
+        for k, x in v.items():
+            if k in lists:
+                big = k in ("exhausts", "trails")
+                if not (isinstance(x, list) and len(x) <= lists[k] and all((sized if big else place)(p) for p in x)):
+                    self.err(f"{w}.{k}", f"a list of up to {lists[k]} places, [left, up, forward] each"
+                                         + (", and maybe a size, 0.2 to 5" if big else ""))
+            elif k in ("gadget", "topper"):
+                if not place(x):
+                    self.err(f"{w}.{k}", "a place, [left, up, forward]")
+            elif k in ("wheels", "materials"):
+                if not isinstance(x, dict):
+                    self.err(f"{w}.{k}", "isn't an object")
+                    continue
+                for name, o in x.items():
+                    at = f"{w}.{k}.{name}"
+                    if not isinstance(o, dict) or (k == "wheels" and name not in ("front", "rear")):
+                        self.err(at, "front and rear, an object each" if k == "wheels" else "isn't an object")
+                        continue
+                    for f, n in o.items():
+                        if k == "wheels":
+                            if not (f == "move" and place(n) or f in ("size", "wide") and number(n)):
+                                self.err(f"{at}.{f}", '"move" [out, up, forward], "size" and "wide", 0.2 to 5')
+                        elif not (f == "look" and n in ("plain", "paint", "glass", "chrome", "metal", "glow")
+                                  or f == "shine" and hexa(n, 8) or f == "color" and hexa(n, 6)):
+                            self.err(f"{at}.{f}", '"look" (plain, paint, glass, chrome, metal, glow), "shine" '
+                                                  '(RRGGBBAA), "color" (RRGGBB)')
+            else:
+                self.err(f"{w}.{k}", "isn't a member of a setup")
+
     def _str(self, d, k, where, required=False, pattern=None):
         v = d.get(k)
         if v is None:
@@ -781,8 +838,17 @@ class Manifest:
                     continue
                 for k in e:
                     if k not in ("extends", "name", "thumbnail", "unlocked", "patch", "recipes") and not (
-                            kind == "cars" and k in ("model", "skins")):
+                            kind == "cars" and k in ("model", "skins", "engine", "setup")):
                         self.err(f"{w}.{k}", "isn't a member of an entry")
+                if "setup" in e:                         # where things are on it (src/game/Port_CarModel.c)
+                    self._setup(e["setup"], f"{w}.setup")
+                    if "model" not in e:
+                        self.err(f"{w}.setup", "is for a car with a \"model\" of its own")
+                engine = self._str(e, "engine", w)      # its motor (src/port/enginesnd.c)
+                if engine and engine.lower() not in {p.stem.lower() for p in (ROOT / "assets/engines").glob("*.ogg")}:
+                    at = self.dir / engine
+                    if ".." in engine or "\\" in engine or not (at.is_dir() or at.is_file() and engine.lower().endswith(".ogg")):
+                        self.err(f"{w}.engine", "a folder of recordings or an .ogg inside the mod, or a car of the game's")
                 ext = self._str(e, "extends", w, True, regex)
                 if "extends" in e and ext is None:
                     self.err(f"{w}.extends", f"an entry extends a base one, {form} (data of its own isn't "
@@ -1334,6 +1400,8 @@ def cmd_check(a, pack=False):
             rep.refuse("mod.jsonc: releases", msg + "; index that release's data too")
         else:
             rep.notes.append(msg)
+    if pack:                            # an installed mod changed in place and packed again: it gets a new one
+        files.pop("check.json", None)
     if "check.json" in files:
         rep.refuse("check.json", "is written by pack; a mod's sources don't have one")
     rep.show()

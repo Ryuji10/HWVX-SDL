@@ -46,6 +46,7 @@ JSON_SCHEMA = "https://json-schema.org/draft/2020-12/schema"
 # The pack-data structs of docs/fields/README.md, in its order.
 SCHEMA_STRUCTS = [
     "CarAInfo", "CarAEngine", "CarAAccel", "CarACollider", "CarAStuntInfo", "CarAHud",
+    "CarTrailBone",
     "ProjectileInfo", "SmartProjParams", "CreatureInfo", "ItemRecord", "WeaponInfo",
     "WorldGameData", "DestructibleInfo", "IfaceObjectDef",
     "Trigger",

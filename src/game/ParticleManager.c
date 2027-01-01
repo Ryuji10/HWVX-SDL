@@ -137,7 +137,7 @@ void CreateParticleGX(Vector4 *pos, Vector4 *vel, Vector4 *accel, Vector4 *quat,
             particle->accel = *accel;
             SETP(particle->info, info);
             rate = 1.0f;
-            particle->scaleMul = rate;
+            particle->scaleMul = rate * Port_NitroSize();       /* port */
             particle->life = life - time;
             particle->timer = g_iDeltaTimeMS;
             particle->macroVel = g_zeroVector;
@@ -253,6 +253,7 @@ void CreateParticleSprite(Vector4 *pos, Vector4 *vel, Vector4 *accel, void *owne
         sprite->rotSpeed = RandomAdd(anim->rotSpeedBase, anim->rotSpeedRange);
         sprite->tinted = Particle_Tinted(GETP(sprite->info));
         sprite->look = Port_NitroFlame();   /* port */
+        sprite->sizeMul *= Port_NitroSize();
         if (sprite->look != 0 && (sprite->bit = (u8)Port_NitroBit(&sprite->color.color)) == PORT_NITRO_SPARK) {
             int upright;
 

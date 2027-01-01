@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// What this editor writes is for this edition of the game, or a newer one.
-pub const EDITION: u64 = 28;
+pub const EDITION: u64 = 34;
 /// The game's version that has it, in words.
-pub const GAME: &str = "0.5-tix28";
+pub const GAME: &str = "0.5-tix34";
 pub const EDITOR: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, PartialEq, Debug)]
@@ -28,7 +28,7 @@ pub struct Mismatch {
 }
 
 fn of(edition: Option<u64>, version: Option<&str>, which: &str, place: &str) -> Option<Mismatch> {
-    let name = version.map_or("an older one, before 0.5-tix28".to_string(), |v| format!("version {v}"));
+    let name = version.map_or("an older one, before 0.5-tix31".to_string(), |v| format!("version {v}"));
     let at = if place.is_empty() { String::new() } else { format!(" ({place})") };
     match edition {
         Some(e) if e == EDITION => None,

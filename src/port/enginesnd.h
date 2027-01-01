@@ -5,9 +5,10 @@
 
 enum { PORT_ENGINE_BOOST = 1, PORT_ENGINE_CREEP = 2 };  /* the car's turbo is on; at a standstill or pulling away */
 
-/* The recordings of a car, by its folder name ("MS-T Suzuka"); -1 without any. Read on a thread: an engine
- * started before that is done is silent until then. */
-int Port_EngineFind(const char *car);
+/* The recordings of a car, by its folder name ("MS-T Suzuka"); -1 without any. own: a mod's for it, the path of
+ * a folder of recordings or of one .ogg as in assets/engines, or NULL; the player's folder comes first. Read on
+ * a thread: an engine started before that is done is silent until then. */
+int Port_EngineFind(const char *car, const char *own);
 /* An engine running on them: its id, or -1. Stop: it falls silent and the id is given back. */
 int Port_EngineStart(int bank);
 void Port_EngineStop(int id);

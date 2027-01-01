@@ -12,6 +12,7 @@
 #include "Motion.h"
 #include "Port_CarModel.h"
 #include "Port_Skins.h"
+#include "Port_Stage.h"
 #include "Port_Toppers.h"
 #include "Port_Wear.h"
 #include "WildCard.h"
@@ -164,6 +165,27 @@ static const Spot *SpotOf(const CarAInfo *ci, const void *model, int car) {
                  (double)s->roof.aside[2], (double)s->roof.asideTilt);
     }
     return s;
+}
+
+int Port_TopperPlace(const CarA *car, const Matrix4 *bones, f32 *at) {
+    const CarAInfo *ci = GETP(car->vehicleIface);
+    const Spot *s;
+    Vector4 in __attribute__((aligned(16))) = { 0.0f, 0.0f, 0.0f, 1.0f }, out __attribute__((aligned(16)));
+    int i;
+
+    for (i = 0; i < MAX_ROOFS; i++) {           /* (measured again: it may be another by now) */
+        if (s_roof[i].info == ci) {
+            SDL_zero(s_roof[i]);
+        }
+    }
+    s = SpotOf(ci, GETP(((MotionAnim *)GETP(car->motionState.model))->rigid), Port_SkinsCarNumber(ci));
+    if (!s->ok || bones == NULL) {
+        return 0;
+    }
+    SDL_memcpy(&in.x, s->roof.at, sizeof(s->roof.at));
+    XformVec((Matrix4 *)&bones[s->roof.bone], &in, &out);
+    SDL_memcpy(at, &out.x, 3 * sizeof(f32));
+    return 1;
 }
 
 int Port_TopperFits(int car) {

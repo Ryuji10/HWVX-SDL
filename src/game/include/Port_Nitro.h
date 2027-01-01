@@ -17,10 +17,15 @@ u8 *Port_NitroIcon(int look, int trail, int *w, int *h);
 /* What is made between Begin and End, the slaves of a car's nitro, is in the car's looks: each asks for its own and keeps
  * it (0: as the game has it). Again: the same for what one of them makes in turn. */
 void Port_NitroBegin(const struct CarA *car);
-void Port_NitroAgain(u16 look);
+void Port_NitroAgain(u16 look, f32 size);
 void Port_NitroEnd(void);
 u16 Port_NitroFlame(void);
 u16 Port_NitroTrail(void);
+/* How large what is being set off is, 1: as it says itself. SizeOf: from now on, as large as the trigger it is set off by has
+ * it (a car with a model of its own: Port_CarModelSize), or as large as what sets it off; the size before, for SizeEnd. */
+f32 Port_NitroSize(void);
+f32 Port_NitroSizeOf(const struct SlaveTrigger *trigger);
+void Port_NitroSizeEnd(f32 before);
 
 /* What a texture is drawn from in a look, and a colour it is drawn in. */
 u16 Port_NitroTextureIn(u16 look, int trail, u16 tex);

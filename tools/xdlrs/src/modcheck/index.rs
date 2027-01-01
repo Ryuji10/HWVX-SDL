@@ -97,14 +97,15 @@ fn objects(pk: &RawPack, blob: &Blob, st: &Structs, base_id: &str) -> Result<(Ve
     let mut todo = VecDeque::new();
     for i in 0..n.min(0x1000) as usize {
         if let Some(o) = blob.target(tab + 8 * i)? {
-            todo.push_back((format!("{base_id}/{root}/{i}"), root.to_string(), o));
+            todo.push_back((format!("{base_id}/{root}/{i}"), root.to_string(), o, false));
         }
     }
     let mut seen = HashSet::new();
     let mut fields_of: HashMap<String, Vec<(String, super::structs::Field)>> = HashMap::new();
-    while let Some((oid, sname, off)) = todo.pop_front() {
+    let mut counts_of: HashMap<String, Vec<(String, Vec<String>)>> = HashMap::new();
+    while let Some((oid, sname, off, again)) = todo.pop_front() {
         let size = st.size(&sname).ok_or_else(|| format!("'{sname}'"))?;
-        if seen.contains(&(sname.clone(), off)) || off + size > blob.d.len() {
+        if (!again && seen.contains(&(sname.clone(), off))) || off + size > blob.d.len() {
             continue;
         }
         seen.insert((sname.clone(), off));
@@ -113,14 +114,22 @@ fn objects(pk: &RawPack, blob: &Blob, st: &Structs, base_id: &str) -> Result<(Ve
             None => objs.push((oid.clone(), sname.clone())),
         }
         let fields = fields_of.entry(sname.clone()).or_insert_with(|| st.fields(&sname)).clone();
-        for (f, fl) in fields {
+        let counts = counts_of.entry(sname.clone()).or_insert_with(|| st.counts(&sname)).clone();
+        for (f, fl) in &fields {
             if let Some(t) = &fl.target {
                 if let Some(to) = blob.target(off + fl.off)? {
-                    todo.push_back((format!("{oid}/{f}"), t.clone(), to));
+                    todo.push_back((format!("{oid}/{f}"), t.clone(), to, false));
+                    // a list: each of its entries by its number too (the first is the one above)
+                    let num = counts.iter().find(|(_, of)| of.contains(f)).and_then(|(c, _)| fields.iter().find(|(k, _)| k == c));
+                    if let (Some((_, c)), Some(each)) = (num, st.size(t)) {
+                        for i in 0..blob.u32(off + c.off)?.min(64) as usize {
+                            todo.push_back((format!("{oid}/{f}/{i}"), t.clone(), to + i * each, true));
+                        }
+                    }
                 }
             } else if let Some(p) = &fl.prim {
                 let raw = field_bytes(blob.d, off + fl.off, p, fl.count.max(1), blob.big)?;
-                keys.push(field_key(&oid, &f, &raw));
+                keys.push(field_key(&oid, f, &raw));
             }
         }
     }

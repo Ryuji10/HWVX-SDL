@@ -47,4 +47,7 @@ SPEC={
  # odd ones
  'Hyper Mite':        S('1.6 V-twin',halves([1,2],[0,315]),98.4,105,6200,950,angle=45,dur=236,lift=12,comp=9.5,primary=30,rough=0.6),
  "Surfin' School Bus":S('9.3 two-stroke diesel V8',halves([1,9,6,14,2,10,5,13,8,16,3,11,7,15,4,12],[k*45 for k in range(16)]),84,105,2500,520,angle=45,dur=196,lift=10,comp=17,primary=7,rough=0.12),
+ # cars of the players' own: not in the program, named on the command line with ENGINE_OUT set to the mod's folder
+ # a rotary: every rotor fires once a turn, so four sound like eight cylinders on one pipe; ports without valves: long, abrupt, wide open together
+ 'Slingshot':         S('2.6 four-rotor, peripheral ports',inline([1,2,3,4,5,6,7,8]),74,76,9200,1250,dur=286,dur_ex=292,lift=18,lobe=106,lobe_ex=114,comp=10.5,primary=13,flow=3.2,carb=2.2,rough=0.85,groups=[0]*8,exdecay=.5,uneven=[0,2.6,1.1,3.9]*2,att=[1,.78,.93,.84]*2),
 }

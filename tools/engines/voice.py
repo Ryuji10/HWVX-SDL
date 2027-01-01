@@ -67,6 +67,8 @@ def loop(n,path,rpm,on,ref=None):
         # no two firings alike: a slow wander and a jump per firing
         g=1+v.get('rk',1)*rough*(.22 if on else .30)*(1-.6*u)*np.interp(th*ncyl/1.0,np.arange(N*ncyl+1),np.append(r:=rng.standard_normal(N*ncyl)*.6,r[0]))
         p=p*g
+        if v.get('lope'):    # a rotary idles in bursts: a few rotors light, a few don't (every `every` cycles, gone a little above idle)
+            k=max(1,round(N/v.get('every',2))); q=(th*k/N+.05*np.interp(th,np.arange(N+1),np.append(z:=rng.standard_normal(N),z[0])))%1; e=1/(1+np.exp(-(q-.02)/.012))*1/(1+np.exp((q-.56)/.045)); p=p*(1-v['lope']*max(0,1-max(u,0)/.16)*(1-e))
         # a strong pulse steepens on its way down the pipe
         q=p/(p.std()+1e-9)*(1 if on else .45); sl=np.abs(np.diff(np.append(q,q[0]))); kmax=.9/np.percentile(sl,99.8); K=min(kmax,.00042*FS)*v['steep']; q0=np.arange(M)+K*(q-q.mean())
         o=np.maximum.accumulate(q0); o=o+np.arange(M)*1e-7; p=np.interp(np.arange(M),np.concatenate([o-M,o,o+M]),np.tile(p,3))

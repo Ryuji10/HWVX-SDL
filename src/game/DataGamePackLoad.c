@@ -1,6 +1,7 @@
 #include "Port_Daylight.h"
 #include "common.h"
 #include "Port_Gadgets.h"
+#include "Port_GadgetSounds.h"
 #include "Port_Mods.h"
 #include "Voice.h"
 #include "Port_Swap.h"
@@ -381,7 +382,7 @@ void DataPack_LoadDataPack(s32 file, DataPack *pack) {
     int modSounds;
     u32 numFit;
 
-    u32 packType = s_xdlType;   /* port: this pack's (a pack it refers to may load below) */
+    u32 packType = s_xdlType, packId = s_xdlId;   /* port: this pack's (a pack it refers to may load below) */
 
     memset(pack, 0, sizeof(DataPack));
     /* port: the pack as an earlier load left it, cached (xdl.c, HWVX_XDL):
@@ -550,6 +551,7 @@ void DataPack_LoadDataPack(s32 file, DataPack *pack) {
         } else {
             xdlSfx = XdlBlock(xp, XDL_SEG_SFX);   /* port: the PS2's decoded samples */
         }
+        Port_GadgetMixSeen(packType, packId, sfx, numFit);  /* port: for the sounds of its own gadgets (Port_GadgetSounds.c) */
         for (i = 0; i < numFit; i++) {
             if (g_bSoundLoadingEnabled) {
                 GETP(pack->soundIDs)[i] = CreateSFX(sfx);

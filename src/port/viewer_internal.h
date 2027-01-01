@@ -135,6 +135,23 @@ VPack *Viewer_AdoptPack(const char *archive, int type, u32 id, DataPack *dp);
 void Viewer_DropPack(VPack *vp);
 struct CarAInfo;
 void Viewer_DrawCar(struct CarAInfo *info, const Matrix4 *at); /* a car standing at `at` */
+/* A pack loaded as `load` does, and shown; NULL with a message. */
+VPack *Viewer_LoadPack(const char *archive, int type, u32 id, char *err, size_t errSize);
+void Viewer_KeepCamera(void);                   /* the pack just loaded is shown from where the last one was */
+/* A car's bones at rest, in this frame's matrices, until PoseDone. */
+Matrix4 *Viewer_Pose(struct CarAInfo *info, u32 *numBones, u32 *mark);
+void Viewer_PoseDone(u32 mark);
+/* From the eye through a pixel of the picture. */
+void Viewer_Ray(f32 x, f32 y, f32 *from, f32 *way);
+/* The camera of the frame being drawn: pos, dir, right, up (three each), tan, size (two each). */
+void Viewer_FrameCamera(f32 out[16]);
+
+/* viewer_car.c: a mod's car worked on (the `workshop` commands) */
+int ViewerCar_Dispatch(const char *cmd, const JsonNode *req, JsonWriter *w, int *ok, char *err, size_t errSize);
+void ViewerCar_PackGoing(VPack *vp);
+struct CarAInfo *ViewerCar_Shown(const VPack *vp);      /* its car, if that is what the pack shows */
+void ViewerCar_Draw(Matrix4 *bones);            /* what is on it, after the car itself */
+int ViewerCar_Moving(void);                     /* something on it moves by itself */
 void Viewer_WorldLoaded(void);                  /* the camera to the world's start (or back to a pack) */
 
 /* viewer_world.c: a whole world, streamed and drawn by the game's own code */

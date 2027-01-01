@@ -10,7 +10,7 @@ void Port_Log(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr, 
 char *Port_PrefPath(void) { return SDL_strdup(getenv("PREF") ? getenv("PREF") : "/nonexistent/"); }
 char *Port_ExtrasDir(void) { return NULL; }
 int main(int c, char **v) {
-    int b = Port_EngineFind(v[1]), id = Port_EngineStart(b), g, i, k; float r, p, buf[160]; unsigned fl; FILE *o = fopen(v[2], "wb"); double t = 0, s = 0; Uint64 n0, tot = 0; long blocks = 0;
+    int b = Port_EngineFind(v[1], SDL_strchr(v[1], '/') != NULL ? v[1] : NULL), id = Port_EngineStart(b), g, i, k; float r, p, buf[160]; unsigned fl; FILE *o = fopen(v[2], "wb"); double t = 0, s = 0; Uint64 n0, tot = 0; long blocks = 0;
     if (b < 0) { fprintf(stderr, "no recordings for %s\n", v[1]); return 1; }
     n0 = SDL_GetTicksNS(); SDL_Delay(400);
     while (scanf("%f %f %d %u", &r, &p, &g, &fl) == 4) {

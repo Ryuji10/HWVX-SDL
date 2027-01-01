@@ -12,6 +12,14 @@ use std::sync::OnceLock;
 pub const FORMAT_VERSION: i64 = 1;
 pub const RELEASES: [&str; 3] = ["gc", "pc", "ps2"];
 pub const AUDIO_EXT: [&str; 4] = [".wav", ".flac", ".ogg", ".mp3"];
+/// The motors of the program's own (assets/engines), which a car's "engine" may name.
+pub const ENGINES: [&str; 36] = [
+    "Arachnorod", "At-A-Tude", "Deora II", "Evil Twin", "Fandango", "Flashfire", "Greased Lightnin'",
+    "HW Prototype 12", "Hammered Coupe", "Hyper Mite", "Hyperliner", "Jaded", "Jester", "Jet Threat 3.0", "Krazy 8s",
+    "Lakester", "MS-T Suzuka", "Maelstrom", "Mega-Duty", "Muscle Tone", "Overbored 454", "Power Pistons",
+    "Power Rocket", "Rigor Motor", "Shadow Jet", "Sho-Stopper", "Sol-Aire CX4", "Sooo Fast", "Splittin' Image 2",
+    "Super Tuned", "Surf Crate", "Surfin' School Bus", "Sweet 16 II", "Twin Mill 2", "Vulture", "Way 2 Fast",
+];
 /// A mod's own picture (an entry's thumbnail): its sides and file size at most (the game's
 /// Port_ModImages.c refuses the same).
 pub const THUMB_MAX_SIDE: u32 = 1024;
@@ -343,7 +351,7 @@ impl Manifest {
                 };
                 for k in eo.keys() {
                     if !["extends", "name", "thumbnail", "unlocked", "patch", "recipes", "sounds"].contains(&k.as_str())
-                        && !(kind == "cars" && ["model", "skins"].contains(&k.as_str()))
+                        && !(kind == "cars" && ["model", "skins", "engine", "setup"].contains(&k.as_str()))
                     {
                         self.err(&format!("{w}.{k}"), "isn't a member of an entry");
                     }
@@ -358,6 +366,25 @@ impl Manifest {
                         } else if if k == "model" { !at.is_file() } else { !at.is_dir() } {
                             self.err(&format!("{w}.{k}"), &format!("{s}: no such {} in the mod", if k == "model" { "file" } else { "folder" }));
                         }
+                    }
+                }
+                // where things are on it, whatever its model says
+                if let Some(s) = e.get("setup") {
+                    for (k, msg) in super::setup::problems(s) {
+                        self.err(&if k.is_empty() { format!("{w}.setup") } else { format!("{w}.setup.{k}") }, &msg);
+                    }
+                    if !eo.contains_key("model") {
+                        self.err(&format!("{w}.setup"), "is for a car with a \"model\" of its own");
+                    }
+                }
+                // its motor (src/port/enginesnd.c): recordings of the mod's, or a car's of the game's
+                if let Some(s) = self.get_str(e, "engine", &w, false, None)
+                    && !ENGINES.iter().any(|n| n.eq_ignore_ascii_case(&s))
+                {
+                    let plain = !s.is_empty() && !s.contains(['\\', ':']) && s.split('/').all(|p| !p.is_empty() && !p.starts_with('.'));
+                    let at = self.dir.join(&s);
+                    if !plain || !(at.is_dir() || at.is_file() && s.to_ascii_lowercase().ends_with(".ogg")) {
+                        self.err(&format!("{w}.engine"), "a folder of recordings or an .ogg inside the mod, or a car of the game's");
                     }
                 }
                 let ext = self.get_str(e, "extends", &w, true, Some(regex));

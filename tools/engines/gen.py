@@ -19,6 +19,6 @@ def run(n):
     open(d+'/log.txt','w').write(out); return n,p.returncode,out
 if __name__=='__main__':
     from concurrent.futures import ThreadPoolExecutor
-    ns=sys.argv[1:] or list(SPEC)
+    ns=sys.argv[1:] or [n for n in SPEC if n!='Slingshot']
     with ThreadPoolExecutor(2) as ex:
         for n,rc,out in ex.map(run,ns): print(n,rc,'\n'+out if len(ns)<4 or rc else out.splitlines()[0],flush=True)

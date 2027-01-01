@@ -823,7 +823,8 @@ static void DrawOne(VPack *vp, Geometry *g, Matrix4 *m, f32 *min, f32 *max) {
     s.drawn++;
 }
 
-static void DrawModel(VPack *vp, MotionAnim *model, f32 *min, f32 *max, const Matrix4 *at) {
+/* Its bones, as they were drawn, or NULL. */
+static Matrix4 *DrawModel(VPack *vp, MotionAnim *model, f32 *min, f32 *max, const Matrix4 *at) {
     u32 numBones = 0, i;
     Matrix4 *bones = ModelPose(vp, model, &numBones);
     CarPartList *parts = InPack(vp, GETP(model->parts), sizeof(CarPartList));
@@ -834,7 +835,7 @@ static void DrawModel(VPack *vp, MotionAnim *model, f32 *min, f32 *max, const Ma
                             ? InPack(vp, GETP(parts->parts), parts->count * sizeof(CarPart)) : NULL;
 
     if (bones == NULL) {
-        return;
+        return NULL;
     }
     for (i = 0; at != NULL && i < numBones; i++) {
         Matrix4 b = bones[i];
@@ -880,6 +881,7 @@ static void DrawModel(VPack *vp, MotionAnim *model, f32 *min, f32 *max, const Ma
         Grow(min, max, &bones[part->mtxIndex], GETP(part->geom));
         s.drawn++;
     }
+    return bones;
 }
 
 static int s_frameNext;     /* frame the camera on the next scene drawn */
@@ -905,6 +907,12 @@ static int DrawScene(f32 *min, f32 *max) {
                                                                                        : NULL;
     if (sel != NULL && sel->kind == VN_GEOMETRY) {
         DrawOne(vp, GeometryOf(vp, sel), NextMatrix(), min, max);
+    } else if (ViewerCar_Shown(vp) != NULL) {        /* (its parts aren't the pack's) */
+        Matrix4 *bones = DrawModel(NULL, ModelOf(NULL, ViewerCar_Shown(vp)), min, max, NULL);
+
+        if (bones != NULL) {
+            ViewerCar_Draw(bones);
+        }
     } else if ((model = CarModel(vp)) != NULL) {
         DrawModel(vp, model, min, max, NULL);
     } else {
@@ -955,6 +963,14 @@ static int DrawScene(f32 *min, f32 *max) {
     return s.drawn != 0 && min[0] <= max[0];
 }
 
+static void ScreenRay(f32 x, f32 y, f32 *d);
+
+void Viewer_Ray(f32 x, f32 y, f32 *from, f32 *way) {
+    PlaceCamera();
+    SDL_memcpy(from, &s.camera->pos.x, 3 * sizeof(f32));
+    ScreenRay(x, y, way);
+}
+
 /* The camera on what the last scene drew. */
 static void Frame(const f32 *min, const f32 *max) {
     f32 dx = max[0] - min[0], dy = max[1] - min[1], dz = max[2] - min[2];
@@ -972,6 +988,21 @@ static void Frame(const f32 *min, const f32 *max) {
     }
 }
 
+
+void Viewer_KeepCamera(void) {
+    s_frameNext = 0;
+}
+
+Matrix4 *Viewer_Pose(CarAInfo *info, u32 *numBones, u32 *mark) {
+    MotionAnim *model = ModelOf(NULL, info);
+
+    *mark = s.numMatrices;
+    return model != NULL ? ModelPose(NULL, model, numBones) : NULL;
+}
+
+void Viewer_PoseDone(u32 mark) {
+    s.numMatrices = mark;
+}
 
 static void PlaceCamera(void) {
     extern Vector4 g_jBasis;
@@ -1433,6 +1464,20 @@ static void WriteCamera(JsonWriter *w) {
     Jw_EndObject(w);
 }
 
+void Viewer_FrameCamera(f32 out[16]) {
+    const Camera *c = s.camera;
+    const Vector4 *v[4] = { &c->pos, &c->dir, &c->right, &c->up };
+    int w, h, i;
+
+    for (i = 0; i < 4; i++) {
+        SDL_memcpy(&out[i * 3], &v[i]->x, 3 * sizeof(f32));
+    }
+    GX_DrawEfbSize(&w, &h);
+    ViewExtents(w, h, &out[12], &out[13]);
+    out[14] = (f32)w;
+    out[15] = (f32)h;
+}
+
 static void WritePack(JsonWriter *w, VPack *vp) {
     char full[200], type[24];
     u32 i, counts[6] = { 0 };
@@ -1466,6 +1511,7 @@ static void Unload(VPack *vp) {
         ViewerWorld_Unload();       /* the world's pack: the world goes */
         return;
     }
+    ViewerCar_PackGoing(vp);
     ViewerMedia_PackGoing(vp->pack);
     Viewer_FreeGraph(vp);
     Viewer_ForgetPack(vp->pack);
@@ -1499,46 +1545,38 @@ static const char *InternName(const char *name) {
     return copy;
 }
 
-static int CmdLoad(JsonWriter *w, const JsonNode *req, char *err, size_t errSize) {
+VPack *Viewer_LoadPack(const char *archive, int type, u32 id, char *err, size_t errSize) {
     extern u32 g_MaxStreamingDataPacks[11];
-    const char *archive = Json_GetString(req, "archive", NULL), *last;
-    const char *typeName = Json_GetString(req, "type", NULL);
-    int type = (int)Json_GetInt(req, "type", -1), i;
-    long long id = Json_GetInt(req, "id", -1);
+    const char *last, *interned;
     VPack *vp = NULL;
     DataPack *dp;
     DataPackRef refs[2];
     u32 songBank = 0;
-    const char *interned;
     char name[64], full[200];
+    int i;
 
-    for (i = 0; typeName != NULL && i < 11; i++) {
-        if (SDL_strcmp(typeName, g_viewerTypeNames[i]) == 0) {
-            type = i;
-        }
-    }
     archive = GameName(archive);
-    if (archive == NULL || type < 0 || type >= 11 || id < 0) {
+    if (archive == NULL || type < 0 || type >= 11) {
         SDL_snprintf(err, errSize, "load takes archive, type (a name or number) and id, as packs lists them");
-        return 0;
+        return NULL;
     }
     if (type == 7 || g_MaxStreamingDataPacks[type] == 0) {
         SDL_snprintf(err, errSize, "a %s pack is a world's quadrant: it loads with its world, not on its own",
                      g_viewerTypeNames[type]);
-        return 0;
+        return NULL;
     }
     last = SDL_strrchr(archive, '/');
     last = last != NULL ? last + 1 : archive;
-    SDL_snprintf(name, sizeof(name), "%s_%lld", g_viewerTypeNames[type], id);
+    SDL_snprintf(name, sizeof(name), "%s_%u", g_viewerTypeNames[type], (unsigned)id);
     SDL_snprintf(full, sizeof(full), "%s/%s", last, name);
     /* there before anything is unloaded for it: a wrong name leaves what is shown */
-    if (SDL_strlen(archive) >= sizeof(vp->archive) || id > 0xFFFFFFFFll || !PackRefs(archive, type, (u32)id, refs, &songBank)) {
-        SDL_snprintf(err, errSize, "%s has no %s pack %lld", archive, g_viewerTypeNames[type], id);
-        return 0;
+    if (SDL_strlen(archive) >= sizeof(vp->archive) || !PackRefs(archive, type, id, refs, &songBank)) {
+        SDL_snprintf(err, errSize, "%s has no %s pack %u", archive, g_viewerTypeNames[type], id);
+        return NULL;
     }
     if ((interned = InternName(archive)) == NULL) {
         SDL_snprintf(err, errSize, "out of memory, or 256 archive names were loaded (restart the viewer)");
-        return 0;
+        return NULL;
     }
     ViewerWorld_Unload();   /* a pack shown alone again */
     s.numDrawnGeom = 0;     /* last frame's draws: not what is shown next (pick reads them) */
@@ -1552,14 +1590,14 @@ static int CmdLoad(JsonWriter *w, const JsonNode *req, char *err, size_t errSize
     }
     if (vp == NULL) {
         SDL_snprintf(err, errSize, "%d packs are loaded: unload one first", VIEWER_MAX_PACKS);
-        return 0;
+        return NULL;
     }
     memset(vp, 0, sizeof(*vp));
     SDL_strlcpy(vp->archive, archive, sizeof(vp->archive));
     SDL_strlcpy(vp->archiveName, last, sizeof(vp->archiveName));
     SDL_strlcpy(vp->name, name, sizeof(vp->name));
     vp->type = type;
-    vp->id = (u32)id;
+    vp->id = id;
     /* one of each type's few slots: the packs of that type shown before make room */
     for (i = 0; i < VIEWER_MAX_PACKS; i++) {
         if (g_viewerPacks[i].used && g_viewerPacks[i].type == type && type != 8) {
@@ -1567,21 +1605,21 @@ static int CmdLoad(JsonWriter *w, const JsonNode *req, char *err, size_t errSize
         }
     }
     ViewerMedia_BeforeLoad(songBank != 0);
-    if (!LoadShares(vp->archive, type, (u32)id, 0, refs)) {   /* (refs: PackRefs read them above) */
-        SDL_snprintf(err, errSize, "%s %s pack %lld: a share pack it needs could not be loaded (the share slots are full; "
+    if (!LoadShares(vp->archive, type, id, 0, refs)) {   /* (refs: PackRefs read them above) */
+        SDL_snprintf(err, errSize, "%s %s pack %u: a share pack it needs could not be loaded (the share slots are full; "
                      "load a world, or restart the viewer, to free them)", archive, g_viewerTypeNames[type], id);
-        return 0;
+        return NULL;
     }
-    vp->slot = FileStreaming_LoadDataPack((void *)interned, type, (u32)id, 0);
+    vp->slot = FileStreaming_LoadDataPack((void *)interned, type, id, 0);
     dp = vp->slot >= 0 ? FileStreaming_InitializeDataPack((u32)vp->slot, type, 1) : NULL;
     if (dp == NULL || GETP(dp->base) == NULL) {
         if (vp->slot >= 0) {
             FileStreaming_ReleaseDataPack((u32)vp->slot, type);
             FileStreaming_HeartBeat();
         }
-        SDL_snprintf(err, errSize, "%s has no %s pack %lld, or it could not be loaded (see the game's log)", archive,
+        SDL_snprintf(err, errSize, "%s has no %s pack %u, or it could not be loaded (see the game's log)", archive,
                      g_viewerTypeNames[type], id);
-        return 0;
+        return NULL;
     }
     vp->used = 1;
     vp->pack = dp;
@@ -1592,6 +1630,24 @@ static int CmdLoad(JsonWriter *w, const JsonNode *req, char *err, size_t errSize
     s.selectedIndex = -1;
     s_frameNext = 1;
     Port_Log("viewer: loaded %s (%u nodes)", full, vp->numNodes);
+    return vp;
+}
+
+static int CmdLoad(JsonWriter *w, const JsonNode *req, char *err, size_t errSize) {
+    const char *typeName = Json_GetString(req, "type", NULL);
+    int type = (int)Json_GetInt(req, "type", -1), i;
+    long long id = Json_GetInt(req, "id", -1);
+    VPack *vp;
+
+    for (i = 0; typeName != NULL && i < 11; i++) {
+        if (SDL_strcmp(typeName, g_viewerTypeNames[i]) == 0) {
+            type = i;
+        }
+    }
+    vp = Viewer_LoadPack(Json_GetString(req, "archive", NULL), id < 0 || id > 0xFFFFFFFFll ? -1 : type, (u32)id, err, errSize);
+    if (vp == NULL) {
+        return 0;
+    }
     WritePack(w, vp);
     return 1;
 }
@@ -1849,7 +1905,7 @@ static void Dispatch(const JsonNode *req) {
     {
         /* what a command may change is drawn again (Port_ViewerFrame skips a still scene) */
         static const char *const reads[] = { "hello", "packs", "loaded", "outline", "interfaces", "schema",
-                                             "get", "status", "worlds", "raycast" };
+                                             "get", "status", "worlds", "raycast", "workshop_hit" };
         size_t k;
 
         for (k = 0; k < SDL_arraysize(reads) && SDL_strcmp(cmd, reads[k]) != 0; k++) {
@@ -2361,6 +2417,8 @@ static void Dispatch(const JsonNode *req) {
         /* worlds, world, world_unload, overlays */
     } else if (SDL_strcmp(cmd, "quit") == 0) {
         s.quit = 1;
+    } else if (ViewerCar_Dispatch(cmd, req, &w, &ok, err, sizeof(err))) {
+        /* (viewer_car.c) */
     } else if (ViewerMedia_Dispatch(cmd, req, &w, &ok, err, sizeof(err))) {
         /* textures, texture, sounds, sound, play, stop */
     } else {
@@ -2941,7 +2999,7 @@ static int Animating(void) {
             return 1;
         }
     }
-    return 0;
+    return ViewerCar_Moving();
 }
 
 s32 Port_ViewerFrame(void) {

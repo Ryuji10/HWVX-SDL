@@ -1,10 +1,11 @@
 // The Scattergun: the first gadget of the port's own (src/game/Port_Gadgets.c says what everything here means;
-// tools/gadgets/scattergun.py made the model). Strong up close, nearly nothing far away.
+// tools/gadgets/arsenal.py made the model). Strong up close, nearly nothing far away.
 {
   "format_version": 1,
   "name": "Scattergun",
   "model": "scattergun.glb",
   "icon": "scattergun-icon.png",
+  "picture": "scattergun.png",
   "shots": 8,
   "max_shots": 16,
   "aim": {"part": "gun", "up_down": 12},
@@ -18,11 +19,11 @@
   },
   "shell": {"at": 0.4, "from": "eject", "model": "shell", "way": [-1, 0.7, -0.25], "speed": 14},
   "sounds": [
-    {"clip": "fire", "at": 0, "file": "scattergun-fire.wav", "volume": 0.95, "far": 800},
-    {"clip": "fire", "at": 0.27, "file": "scattergun-pump.wav", "volume": 0.55, "far": 300},
-    {"clip": "equip", "at": 0, "file": "scattergun-equip.wav", "volume": 0.6, "far": 300},
-    {"clip": "stow", "at": 0, "file": "scattergun-stow.wav", "volume": 0.6, "far": 300}
+    { "clip": "fire", "at": 0, "file": "scattergun-fire.wav", "volume": 0.95, "far": 800 },
+    { "clip": "fire", "at": 0.27, "file": "scattergun-pump.wav", "volume": 0.55, "far": 300 },
+    { "clip": "equip", "at": 0, "file": "scattergun-equip.wav", "volume": 0.6, "far": 300 },
+    { "clip": "stow", "at": 0, "file": "scattergun-stow.wav", "volume": 0.6, "far": 300 }
   ],
-  "hit_sound": {"file": "fx/pellet-hit.wav", "volume": 0.16, "pitch": 0.8, "pitch_more": 0.5, "far": 300},
+  "hit_sound": { "file": "fx/pellet-hit.wav", "volume": 0.3, "pitch": 0.8, "pitch_more": 0.5, "far": 300 },
   "rivals": {"near": 0, "far": 130, "angle": 20}
 }

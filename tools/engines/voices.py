@@ -37,4 +37,5 @@ VOICES={
  'Shadow Jet':        dict(tone='race',ir='real1',steep=.8,gains=(1,.8),delay=.0010,intake=.10,honk=450),
  'Hyper Mite':        dict(tone='open',ir='real0',steep=.8,gains=(1,.9),delay=.0006,jit=.15,intake=.12,honk=260,tick=.09,tickf=3300),
  "Surfin' School Bus":dict(tone='diesel',ir='open1',steep=.8,gains=(1,.8),jit=.14,hiss=.10,intake=.03,tick=.16,tickf=1900,tones=[B(12.2,.16,.7),B(24.4,.08,.7)]),
+ 'Slingshot':         dict(tone='race',ir='real0',steep=.6,jit=.17,noise=.7,hiss=.3,intake=.2,honk=520,tones=[B(31,.04,1)],eq=[(900,1.0,4)],lope=.78),
 }

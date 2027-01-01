@@ -33,14 +33,14 @@
  *     },
  *     "shell": {"at": 0.4, "from": "eject", "model": "shell", "way": [-1, 0.6, -0.2], "speed": 16},
  *     "sounds": [{"clip": "fire", "at": 0, "file": "scattergun-fire.wav", "volume": 0.9, "far": 700}],
- *     "hit_sound": {"file": "fx/pellet-hit.wav", "volume": 0.2},
+ *     "hit_sound": {"file": "fx/pellet-hit.wav", "volume": 0.2},      (of the game's own samples: Port_GadgetSounds.c)
  *     "rivals": {"near": 0, "far": 140, "angle": 25}      when a rival thinks of using it
  *   }
  *
  * The model is a .glb as Blender exports it: +Z forward, +Y up, a car's length about 18 units, the roof at 0.
  * Each mesh is a stiff part that moves with the bone (or object) it is parented to; nothing bends. Its picture
  * is the material's base colour, or its colour alone; a material that gives off light (or whose name begins with
- * "Glow") is drawn at full brightness. The clips (actions) "equip", "fire" and "stow" are played as the gadget
+ * "Glow") is drawn at full brightness, "Chrome" without a picture is a mirror in its colour, "Metal" one in its picture's. The clips (actions) "equip", "fire" and "stow" are played as the gadget
  * comes out, is used and is put away; between them it stands as at the start of "fire". A clip that isn't there:
  * it grows out of the roof, kicks back with each shot, and shrinks away; objects named "Spin..." turn about the way it
  * points while it fires, those named "Slide..." jump back.
@@ -67,6 +67,8 @@
 #include "Port_Collect.h"
 #include "Port_Content.h"
 #include "Port_Gadgets.h"
+#include "Port_Stage.h"
+#include "Port_GadgetSounds.h"
 #include "jsonc.h"
 #include "versions.h"
 #include "gadget_data.h"            /* generated: s_gadgetFiles (CMakeLists.txt) */
@@ -89,6 +91,7 @@ typedef struct Node {
 } Node;
 
 enum { SPINS = 1, SLIDES = 2 };
+enum { MIRROR = 1, METAL = 2 };
 
 typedef struct Track {
     int node, path;                 /* 0 place, 1 turn, 2 size */
@@ -132,6 +135,8 @@ typedef struct Noise {
     EventSeqEmit emit;
     f32 range[2];
     SFX sfx;                        /* host samples; made one of the game's while the pack is loaded */
+    PortSoundMix mix;               /* or these of the game's own, together (Port_GadgetSounds.c) */
+    int mixed;
     u32 made;
 } Noise;
 
@@ -290,6 +295,7 @@ typedef struct Glb {
     size_t binSize;
     int glow[64], image[64], numMaterials;      /* image: of the gadget's, white: none */
     u8 colour[64][4], shine[64][4];             /* shine: the reflection's colour, then how much */
+    u8 mirror[64];                              /* all reflection, in its colour (MIRROR), or in its picture's (METAL) */
     int plain;                                  /* the picture of those without one: a square of its colour for each */
 } Glb;
 
@@ -604,6 +610,16 @@ static Geometry *Shape(Gadget *g, const Glb *b, const int *nodes, Frame *ms, int
                 grp[groups].color.b = b->shine[i][2];
                 grp[groups].color.a = b->shine[i][3];
             }
+            if (!glow && i < 64 && b->mirror[i] == MIRROR) {
+                grp[groups].flags = 0x806;
+                grp[groups].color.r = b->colour[i][0];
+                grp[groups].color.g = b->colour[i][1];
+                grp[groups].color.b = b->colour[i][2];
+                grp[groups].color.a = 0xFF;
+            } else if (!glow && i < 64 && b->mirror[i] == METAL) {
+                grp[groups].flags = 0x804;
+                SDL_memcpy(grp[groups].pad08, PORT_METAL, 4);
+            }
             grp[groups].dlSize = (u32)have[i] / 3;
             SETP(grp[groups].displayList, (void *)tris[i]);
             g->use[g->numUses].group = &grp[groups++];
@@ -699,6 +715,13 @@ static void Shine(const char *name, const char *said, const JsonNode *pbr, Glb *
         o[3] = (u8)v;
     } else if (SDL_strncasecmp(name, "paint", 5) == 0) {
         SDL_memcpy(o, paint, 4);
+    } else if (SDL_strncasecmp(name, "chrome", 6) == 0 && Json_Get(pbr, "baseColorTexture") == NULL) {
+        b->mirror[i] = MIRROR;
+    } else if (SDL_strncasecmp(name, "metal", 5) == 0 && SDL_strncasecmp(name, "metallic", 8) != 0 && Json_Get(pbr, "baseColorTexture") != NULL) {
+        static const u8 metal[4] = { 0xC4, 0xC4, 0xC8, 0x2E };
+
+        b->mirror[i] = METAL;
+        SDL_memcpy(o, metal, 4);
     } else if (SDL_strcasestr(name, "chrome") != NULL || (Json_GetNumber(pbr, "metallicFactor", 1.0) > 0.7 && Json_GetNumber(pbr, "roughnessFactor", 1.0) < 0.35)) {
         SDL_memcpy(o, chrome, 4);
     }
@@ -910,12 +933,16 @@ static int AddNoise(Gadget *g, const JsonNode *x) {
     const void *data = File(g, Json_GetString(x, "file", ""), &size, &mine);
     u8 *wav = NULL, *pcm = NULL;
     u32 len = 0;
-    int got = 0;
+    int got = 0, own;
+    const JsonNode *mix = Json_Get(x, "mix");
+    JsonNode *mixes = NULL;
+    char err[80];
 
     if (data == NULL || g->numNoises == MAX_SOUNDS || !SDL_LoadWAV_IO(SDL_IOFromConstMem(data, size), true, &spec, &wav, &len)) {
         SDL_free(mine);
         return -1;
     }
+    own = mine != NULL;
     SDL_free(mine);
     to.format = SDL_AUDIO_S16;
     to.channels = 1;
@@ -938,6 +965,13 @@ static int AddNoise(Gadget *g, const JsonNode *x) {
     n->range[1] = (f32)SDL_clamp(Json_GetNumber(x, "far", 500.0), 10.0, 5000.0);
     n->range[0] = n->range[1] * 0.1f;
     SETP(n->sound.range, n->range);
+    if (mix == NULL && !own && (data = File(g, "fx/mixes.jsonc", &size, &mine)) != NULL) {    /* one of the program's: of the game's own samples */
+        mixes = Json_Parse(data, size, err, sizeof(err));
+        mix = Json_Get(mixes, Json_GetString(x, "file", ""));
+        SDL_free(mine);
+    }
+    n->mixed = Port_GadgetMixRead(mix, &n->mix) == 0;
+    Json_Free(mixes);
     return g->numNoises++;
 }
 
@@ -1444,7 +1478,7 @@ void Port_GadgetsInit(void) {
     for (i = 0; s_gadgetFiles[i].name[0]; i++) {
         const char *end = SDL_strrchr(s_gadgetFiles[i].name, '.');
 
-        if (end != NULL && SDL_strcmp(end, ".jsonc") == 0) {
+        if (end != NULL && SDL_strcmp(end, ".jsonc") == 0 && SDL_strchr(s_gadgetFiles[i].name, '/') == NULL) {
             ReadOne(NULL, s_gadgetFiles[i].name, (const char *)s_gadgetFiles[i].data, (size_t)(s_gadgetFiles[i].end - s_gadgetFiles[i].data));
         }
     }
@@ -1508,6 +1542,34 @@ static void SwapIcon(SlaveList *list, u32 was, u32 now, int deep) {
     }
 }
 
+void Port_GadgetPackWanted(u32 type, u32 id) {
+    s32 item = type == 2 && s_num > 0 ? Port_ContentItemOfPack(id) : -1;
+    int i;
+
+    for (i = 0; item >= 0 && i < s_num; i++) {
+        if (s_gadget[i]->item == item) {
+            Port_GadgetMixFetch();
+            return;
+        }
+    }
+}
+
+/* Its pictures on what is drawn with them. */
+static void Surfaces(Gadget *g) {
+    int i;
+
+    for (i = 0; i < g->numImages; i++) {
+        u8 *at = (u8 *)&g->image[i];
+
+        if (g->image[i].id < 0) {
+            g->image[i].id = Gfx_LoadTexture_RAM(&at);
+        }
+    }
+    for (i = 0; i < g->numUses; i++) {
+        g->use[i].group->texture = (u16)g->image[g->use[i].image].id;
+    }
+}
+
 void Port_GadgetPackLoaded(DataPack *pack, u32 type, u32 id) {
     s32 item = type == 2 ? Port_ContentItemOfPack(id) : -1;
     ItemRecord *record;
@@ -1524,16 +1586,7 @@ void Port_GadgetPackLoaded(DataPack *pack, u32 type, u32 id) {
     if (g->pack != NULL && g->pack != pack) {
         Port_GadgetPackReleased(g->pack);
     }
-    for (i = 0; i < g->numImages; i++) {
-        u8 *at = (u8 *)&g->image[i];
-
-        if (g->image[i].id < 0) {
-            g->image[i].id = Gfx_LoadTexture_RAM(&at);
-        }
-    }
-    for (i = 0; i < g->numUses; i++) {
-        g->use[i].group->texture = (u16)g->image[g->use[i].image].id;
-    }
+    Surfaces(g);
     {
         Puff *all[] = { &g->flash, &g->halo, &g->sparks, &g->smoke, &g->hit, &g->hitGlow, &g->boom, &g->boomGlow, &g->boomSparks, &g->boomSmoke, &g->trail };
 
@@ -1542,6 +1595,18 @@ void Port_GadgetPackLoaded(DataPack *pack, u32 type, u32 id) {
         }
     }
     for (i = 0; i < g->numNoises; i++) {
+        if (!g->noise[i].mixed) {
+            u32 num = 0, rate = 0;
+            s16 *pcm = Port_GadgetMix(&g->noise[i].mix, &num, &rate);
+
+            if (pcm != NULL) {                  /* (instead of the file's; that one is only let go of) */
+                SDL_free(PTR(g->noise[i].sfx.data));
+                g->noise[i].sfx.data = HND(pcm);
+                g->noise[i].sfx.length = num * 2;
+                g->noise[i].sfx.rate = rate;
+            }
+            g->noise[i].mixed = 1;
+        }
         if (g->noise[i].made == 0) {
             SFX copy = g->noise[i].sfx;         /* from the game's own memory, as it reads only that */
             void *block = Allocate(copy.length + 0x40, 0, "");
@@ -1834,4 +1899,32 @@ void Port_GadgetHeartbeat(struct WildCardSlot *slot, Matrix4 *mtx, struct WildCa
     slot->portClip = (u8)clip;
     slot->portTime = now;
     MotionState_MoveSlaves(ms, NULL, &rack->base.vel);
+}
+
+int Port_GadgetStage(const char *key, const Matrix4 *at) {
+    static Matrix4 out[MAX_OUT] __attribute__((aligned(16)));
+    Frame place;
+    Gadget *g = NULL;
+    u32 k;
+    int i;
+
+    for (i = 0; i < s_num; i++) {
+        g = SDL_strcasecmp(s_gadget[i]->key, key) == 0 ? s_gadget[i] : g;
+    }
+    if (g == NULL || !g->ok) {
+        return 0;
+    }
+    Surfaces(g);
+    SDL_memcpy(place, at, sizeof(place));
+    place[3] = place[7] = place[11] = 0.0f;
+    place[15] = 1.0f;
+    Pose(g, FIRE, 0.0f, 0.0f, place, g->out, g->numOut, out);
+    for (k = 0; k < g->anim.numRigid; k++) {
+        const MotionPart *p = &GETP(g->anim.rigid)[k];
+
+        if (GETP(p->geom) != NULL && p->mtxIndex < g->numOut) {
+            Gfx_DrawGeometry_MatrixNotCached(HND(GETP(p->geom)), HND(&out[p->mtxIndex]));
+        }
+    }
+    return 1;
 }

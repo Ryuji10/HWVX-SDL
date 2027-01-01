@@ -1178,7 +1178,7 @@ pub fn car_model(p: &Path) -> Result<String, String> {
     if v["images"].as_array().is_some_and(|l| l.iter().any(|i| i["bufferView"].is_null())) {
         return Err("a picture isn't inside it: export it with its images".into());
     }
-    let (mut triangles, mut wheels, mut corners, mut most) = (0, 0, 0, 0);
+    let (mut triangles, mut wheels, mut standins, mut corners, mut most) = (0, 0, 0, 0, 0);
     for node in v["nodes"].as_array().into_iter().flatten() {
         let Some(mesh) = node["mesh"].as_u64() else { continue };
         let name = node["name"].as_str().unwrap_or("").to_ascii_lowercase();
@@ -1192,6 +1192,7 @@ pub fn car_model(p: &Path) -> Result<String, String> {
         }
         most = most.max(corner);
         wheels += name.contains("wheel") as usize;
+        standins += (name.contains("wheel") && (name.contains("stand-in") || name.contains("stand in"))) as usize;
         corners += name.contains("damage") as usize;
     }
     if triangles == 0 {
@@ -1201,7 +1202,7 @@ pub fn car_model(p: &Path) -> Result<String, String> {
         return Err("one object has over 65,000 points, more than the game draws at once: use Blender's Decimate, or split it".into());
     }
     let mut note = format!("{} triangles", thousands(triangles));
-    note += if wheels > 0 { ", its own wheels" } else { ", no object named Wheel: it gets the other car's" };
+    note += if standins > 0 { ", the other car's wheels at a size of its own" } else if wheels > 0 { ", its own wheels" } else { ", no object named Wheel: it gets the other car's" };
     if corners > 0 {
         note += ", corners that break";
     }

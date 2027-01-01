@@ -54,7 +54,8 @@ typedef struct AttachThing {
     s32 timer;                  /* 0xB8 corona: ms to the next occlusion ray */
     f32 fade;                   /* 0xBC */
     f32 spin;                   /* 0xC0 attach geometry: degrees/s */
-    u8 padC4[0xC];              /* 0xC4 */
+    f32 size;                   /* 0xC4 port: how much larger than its info says (Port_Nitro.h) */
+    u8 padC8[8];                /* 0xC8 */
     KeyScaleState scale;        /* 0xD0 */
     KeyScaleState scale2;       /* 0x100 */
     KeyColorState color;        /* 0x130 */

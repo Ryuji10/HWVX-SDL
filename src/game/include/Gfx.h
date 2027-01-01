@@ -130,6 +130,9 @@ typedef struct GeometryGroup {
 /* PORT_LAYOUT_INDEXED_NOCULL: the same, drawn without back-face culling (the
  * PS2 release's: it draws both faces, and some of its strips are wound the
  * other way; Port_Geometry.c). */
+/* A group's pad08 with this in it is metal with a picture: it reflects as chrome does, its picture's colours (Render_Geometry_.c,
+ * MetalOver). Only what the port makes has it. */
+#define PORT_METAL "METL"
 enum { PORT_LAYOUT_GX = 0, PORT_LAYOUT_INDEXED = 0x5043, PORT_LAYOUT_INDEXED_NOCULL = 0x5053 };
 
 #define PORT_LIT 0x4C30

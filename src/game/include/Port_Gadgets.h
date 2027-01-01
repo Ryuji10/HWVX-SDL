@@ -21,7 +21,8 @@ const char *Port_GadgetName(int n);
 /* Its file's name, without what it ends with. */
 const char *Port_GadgetKey(int n);
 
-/* FileStreaming.c, DataGamePackLoad.c: an item pack was loaded, is about to go. */
+/* FileStreaming.c, DataGamePackLoad.c: a pack is about to be loaded; an item pack was loaded, is about to go. */
+void Port_GadgetPackWanted(u32 type, u32 id);
 void Port_GadgetPackLoaded(DataPack *pack, u32 type, u32 id);
 void Port_GadgetPackReleased(DataPack *pack);
 /* The PNG file behind an entry's picture link ("@gadget\\..."), or NULL. */

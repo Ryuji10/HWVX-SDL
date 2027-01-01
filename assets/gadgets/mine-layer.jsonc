@@ -1,4 +1,4 @@
-// A gadget made with HWVX Editor. What each line does: src/game/Port_Gadgets.c in the port's source.
+// The Mine Layer: they lie in wait behind you. What each line does: src/game/Port_Gadgets.c; tools/gadgets/arsenal.py made the model.
 {
   "format_version": 1,
   "name": "Mine Layer",
@@ -6,15 +6,11 @@
   "model": "mine-layer.glb",
   "icon": "mine-layer-icon.png",
   "picture": "mine-layer.png",
-  "scale": 5.1,
-  "turn": 0,
-  "place": [0, 0, 0],
   "shots": 5,
   "max_shots": 10,
-  "reload": 0.8,
-  "kick": 0.3,
   "fire": {
-    "from": "Muzzle",
+    "at": 0.1,
+    "from": "muzzle",
     "back": true,
     "count": 1,
     "speed": 8,
@@ -35,7 +31,7 @@
   "hit_sound": { "file": "fx/boom.wav", "volume": 0.95, "far": 1200 },
   "rivals": { "near": 0, "far": 400, "angle": 180 },
   "sounds": [
-    { "clip": "fire", "at": 0.0, "file": "fx/drop.wav", "volume": 0.9, "far": 700 },
+    { "clip": "fire", "at": 0, "file": "fx/drop.wav", "volume": 0.8, "far": 700 },
     { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300 },
     { "clip": "stow", "at": 0, "file": "fx/in.wav", "volume": 0.5, "far": 300 }
   ]

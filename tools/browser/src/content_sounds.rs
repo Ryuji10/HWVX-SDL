@@ -304,7 +304,9 @@ impl ModProject {
 
     /// Files in sounds/ nothing refers to any more (removing them keeps them out of the package).
     pub fn unused_sound_files(&self) -> Vec<String> {
-        let used = self.sound_files();
+        let mut used = self.sound_files();
+        // a car's motor is a file of the mod's, too
+        used.extend(self.entries(Kind::Car).iter().filter_map(|(_, e)| Some(e.get("engine")?.as_str()?.to_string())));
         let mut out: Vec<String> = std::fs::read_dir(self.dir.join(DIR))
             .into_iter()
             .flatten()

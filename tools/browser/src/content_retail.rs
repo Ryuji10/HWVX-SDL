@@ -479,7 +479,7 @@ mod tests {
         p.save().unwrap();
         let schema: Value = serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/Mod.schema.json")).unwrap()).unwrap();
         let doc = ModProject::open(&d).unwrap().doc;
-        assert_eq!(doc["patches"].as_object().unwrap().len(), 6);
+        assert_eq!(doc["patches"].as_object().unwrap().len(), Kind::Car.parts().len() + Kind::Weapon.parts().len());
         let msgs = xdlrs::validate::MiniValidator::new(&schema).errors(&doc);
         assert!(msgs.is_empty(), "{msgs:?}");
         // the validator skips propertyNames: each id is checked against its pattern here

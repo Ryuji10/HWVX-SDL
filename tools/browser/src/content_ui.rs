@@ -5,13 +5,14 @@
 use crate::Browser;
 use eframe::egui;
 use hwvx_browser::cars;
-use hwvx_browser::content::{Kind, ModProject};
+use hwvx_browser::content::{BAR_NAMES, Kind, ModProject, bar_numbers};
 use hwvx_browser::content_retail::Target;
 use hwvx_browser::testdrive::{Options, Prepared, TestDrive};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
+use xdlrs::modcheck::manifest::ENGINES;
 
 #[derive(Default)]
 pub(crate) struct ContentState {
@@ -187,7 +188,10 @@ impl Browser {
                 self.content_save();
             }
             let packing = self.content.packing.is_some();
-            if ui.add_enabled(!packing, egui::Button::new("Put in my game")).on_hover_text("saves it and copies it into your own game's mods").clicked() {
+            let there = self.content.proj.as_ref().zip(self.shell.own_dir.as_ref()).is_some_and(|(p, own)| p.dir.parent() == Some(own.join("mods").as_path()));
+            if there {
+                ui.label(egui::RichText::new("✔ in my game").color(crate::shell::GOOD)).on_hover_text("this is the one your game plays: Save is all it takes");
+            } else if ui.add_enabled(!packing, egui::Button::new("Put in my game")).on_hover_text("saves it and copies it into your own game's mods").clicked() {
                 if dirty {
                     self.content_save();
                 }
@@ -333,13 +337,64 @@ impl Browser {
         let target = Target::Entry(kind, uid.clone());
         egui::ScrollArea::vertical().show(ui, |ui| {
             if kind == Kind::Car {
-                self.content_paint(ui, &target);
+                self.bench_inspector(ui);
+                self.content_bars(ui, &uid);
                 ui.separator();
+                if entry["model"].is_null() {
+                    self.content_paint(ui, &target); // (of the game's textures: a model has its own)
+                    ui.separator();
+                }
                 self.content_sounds_car(ui, &uid);
                 ui.separator();
             }
             self.content_numbers(ui, &target);
         });
+    }
+
+    /// How a new car drives, as the vehicle select's four bars, and its motor.
+    pub(crate) fn content_bars(&mut self, ui: &mut egui::Ui, uid: &str) {
+        let Some(p) = self.content.proj.as_mut() else { return };
+        ui.strong("How it drives");
+        let bars = p.bars(uid);
+        egui::Grid::new("content_bars").num_columns(3).show(ui, |ui| {
+            for (k, name) in BAR_NAMES.iter().enumerate() {
+                let mut v = bars[k];
+                ui.label(*name);
+                if ui.add(egui::Slider::new(&mut v, 0..=100)).changed() {
+                    p.set_bar(uid, k, Some(v));
+                }
+                let own = bar_numbers(k, v).iter().any(|(part, field, _)| p.patch_value(Kind::Car, uid, part, field).is_some());
+                if ui.add_enabled(own, egui::Button::new("↺").small()).on_hover_text("as the car it is made from").clicked() {
+                    p.set_bar(uid, k, None);
+                }
+                ui.end_row();
+            }
+        });
+        ui.label(egui::RichText::new("The bar and what is behind it, by the rules the game's own cars follow: their armor goes from 30 to 100, their grip and speed from 25 and 30.").small().weak());
+        let Some(e) = p.entry_mut(Kind::Car, uid) else { return };
+        let now = e.get("engine").and_then(Value::as_str).unwrap_or("").to_string();
+        let listed = now.is_empty() || ENGINES.iter().any(|n| n.eq_ignore_ascii_case(&now));
+        let mut pick = now.clone();
+        ui.horizontal(|ui| {
+            ui.label("motor");
+            let text = if now.is_empty() { "the game's sounds of the car it is made from".to_string() } else if listed { now.clone() } else { format!("the mod's: {now}") };
+            egui::ComboBox::from_id_salt("content_engine").selected_text(text).height(380.0).show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, String::new(), "the game's sounds of the car it is made from");
+                if !listed {
+                    ui.selectable_value(&mut pick, now.clone(), format!("the mod's: {now}"));
+                }
+                for n in ENGINES {
+                    ui.selectable_value(&mut pick, n.to_string(), n);
+                }
+            });
+        });
+        if pick != now {
+            if pick.is_empty() {
+                e.remove("engine");
+            } else {
+                e.insert("engine".into(), Value::String(pick));
+            }
+        }
     }
 
     /// The numbers of a target's parts, a ticked one the mod's: an entry's own patch, or a retail
@@ -506,7 +561,7 @@ impl Browser {
         self.content_note("checking for game data and packing (the first time about 30 s)…", false);
     }
 
-    fn content_tick(&mut self) {
+    pub(crate) fn content_tick(&mut self) {
         let Some(rx) = &self.content.packing else { return };
         match rx.try_recv() {
             Ok(r) => {

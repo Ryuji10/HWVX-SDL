@@ -26,6 +26,7 @@
 #include "Port_Toppers.h"
 #include "Port_Skins.h"
 #include "Port_CarModel.h"
+#include "Port_Stage.h"
 #include "Port_Daylight.h"
 
 #undef far                      /* (windows.h defines both, as nothing) */
@@ -54,7 +55,7 @@ typedef struct Places {
     u32 bone;
     f32 front[2][2][3], back[2][2][3];
     f32 mid[2][3];                  /* between the first two, front and back: where the light comes from */
-    int numFront, numBack;
+    int numFront, numBack, known;
 } Places;
 
 static const struct {
@@ -180,19 +181,85 @@ static u32 BodyBone(const CarA *car) {
     return bone;
 }
 
+/* The model at rest: each bone's matrix (as Port_ModelExport.c has it). 0: it has none. */
+static int Stand(MotionAnim *model, f32 *bones) {
+    static AnimNode pose[MAX_BONES] __attribute__((aligned(16)));
+    CreatureSkeleton *skel = model != NULL ? GETP(model->skeleton) : NULL;
+
+    if (skel == NULL || skel->numBones == 0 || skel->numBones > MAX_BONES) {
+        return 0;
+    }
+    SDL_memcpy(pose, GETP(skel->nodes), skel->numBones * sizeof(*pose));
+    if (GETP(model->keys) != NULL) {
+        Gfx_AnimExtractKeyFrame(GETP(model->keys), 0.0f, pose, (s32)skel->numBones);
+    }
+    Gfx_AnimTraverseHeirarchyToMatrices(pose, skel->numBones, bones);
+    return 1;
+}
+
+/* Its lamps, front and back, the two of the left side (the same one twice: one), and how many each. 0: it has no shape. */
+static int LampsOf(const CarA *car, const f32 *bones, f32 at[2][2][3], int *num) {
+    const char *name = Port_CarFolderName(GETP(car->vehicleIface));
+    f32 box[6] = { 1e9f, 1e9f, 1e9f, -1e9f, -1e9f, -1e9f };
+    int i, end;
+
+    for (i = 0; i < (int)SDL_arraysize(s_cars) && (name == NULL || SDL_strcmp(s_cars[i].car, name) != 0); i++) {
+    }
+    for (end = 0; end < 2; end++) {
+        num[end] = Port_CarModelLamps(GETP(car->vehicleIface), end, at[end]);
+        if (num[end] != 0) {
+            num[end] = SDL_max(num[end], 0);            /* (a model of its own says where, or that it has none) */
+        } else if (i < (int)SDL_arraysize(s_cars) && !Port_CarModelIs(GETP(car->vehicleIface))) {
+            SDL_memcpy(at[end], end == 0 ? s_cars[i].front : s_cars[i].back, sizeof(at[end]));
+            num[end] = 2;
+        } else {
+            f32 way = end == 0 ? 1.0f : -1.0f, a[7];
+
+            if (box[0] > box[3]) {
+                EachCorner(car, bones, Size, box);
+            }
+            if (box[0] > box[3]) {
+                return 0;
+            }
+            a[0] = 0.70f * SDL_min(-box[0], box[3]);
+            a[1] = box[1] + (end == 0 ? 0.42f : 0.52f) * (box[4] - box[1]);
+            a[2] = -1e9f;
+            a[3] = 0.0f;
+            a[4] = a[5] = 0.55f;
+            a[6] = way;
+            EachCorner(car, bones, Tip, a);
+            at[end][0][0] = a[0];
+            at[end][0][1] = a[1];
+            at[end][0][2] = a[2] > -1e8f ? a[3] : way * 0.5f * (box[5] - box[2]);
+            num[end] = 1;
+        }
+        if (num[end] == 1) {
+            SDL_memcpy(at[end][1], at[end][0], sizeof(at[end][1]));
+        } else if (num[end] == 2 && SDL_memcmp(at[end][0], at[end][1], sizeof(at[end][0])) == 0) {
+            num[end] = 1;
+        }
+    }
+    return 1;
+}
+
+int Port_LightsPlaces(const struct CarAInfo *ci, f32 at[2][2][3], int *num) {
+    static f32 bones[MAX_BONES * 16] __attribute__((aligned(16)));
+    const CarA *car = Port_StageCar(ci, NULL);
+
+    num[0] = num[1] = 0;
+    return car != NULL && Stand(GETP(car->motionState.model), bones) && LampsOf(car, bones, at, num);
+}
+
 static const Places *PlacesOf(const CarA *car) {
     static f32 bones[MAX_BONES * 16] __attribute__((aligned(16)));
-    static AnimNode pose[MAX_BONES] __attribute__((aligned(16)));
     MotionAnim *model = GETP(car->motionState.model);
-    CreatureSkeleton *skel = model != NULL ? GETP(model->skeleton) : NULL;
-    const char *name;
     f32 at[2][2][3];
+    int num[2], i, j, end, side;
     Places *p;
-    int i, j, k, end, side;
 
     for (i = 0; i < s_numPlaces; i++) {
         if (s_places[i].model == model) {
-            return s_places[i].numFront != 0 ? &s_places[i] : NULL;
+            return s_places[i].known ? &s_places[i] : NULL;
         }
     }
     if (s_numPlaces == MAX_MODELS) {
@@ -201,45 +268,21 @@ static const Places *PlacesOf(const CarA *car) {
     p = &s_places[s_numPlaces++];
     SDL_zerop(p);
     p->model = model;
-    if (skel == NULL || skel->numBones == 0 || skel->numBones > MAX_BONES) {
+    if (!Stand(model, bones)) {
         return NULL;
     }
-    SDL_memcpy(pose, GETP(skel->nodes), skel->numBones * sizeof(*pose));    /* (as Port_ModelExport.c has it) */
-    if (GETP(model->keys) != NULL) {
-        Gfx_AnimExtractKeyFrame(GETP(model->keys), 0.0f, pose, (s32)skel->numBones);
-    }
-    Gfx_AnimTraverseHeirarchyToMatrices(pose, skel->numBones, bones);
     p->bone = BodyBone(car);
-
-    name = Port_CarFolderName(GETP(car->vehicleIface));
-    for (i = 0; i < (int)SDL_arraysize(s_cars) && (name == NULL || SDL_strcmp(s_cars[i].car, name) != 0); i++) {
-    }
-    if (Port_CarModelLamps(GETP(car->vehicleIface), at[0], at[1])) {
-        /* (a model of its own says where) */
-    } else if (i < (int)SDL_arraysize(s_cars) && !Port_CarModelIs(GETP(car->vehicleIface))) {
-        SDL_memcpy(at[0], s_cars[i].front, sizeof(at[0]));
-        SDL_memcpy(at[1], s_cars[i].back, sizeof(at[1]));
-    } else {
-        f32 box[6] = { 1e9f, 1e9f, 1e9f, -1e9f, -1e9f, -1e9f };
-
-        EachCorner(car, bones, Size, box);
-        if (box[0] > box[3]) {
-            return NULL;
-        }
-        for (end = 0; end < 2; end++) {
-            f32 way = end == 0 ? 1.0f : -1.0f;
-            f32 a[7] = { 0.70f * SDL_min(-box[0], box[3]), box[1] + (end == 0 ? 0.42f : 0.52f) * (box[4] - box[1]), -1e9f, 0.0f, 0.55f, 0.55f, way };
-
-            EachCorner(car, bones, Tip, a);
-            at[end][0][0] = a[0];
-            at[end][0][1] = a[1];
-            at[end][0][2] = a[2] > -1e8f ? a[3] : way * 0.5f * (box[5] - box[2]);
-            SDL_memcpy(at[end][1], at[end][0], sizeof(at[end][1]));
-        }
+    if (!LampsOf(car, bones, at, num)) {
+        return NULL;
     }
     for (end = 0; end < 2; end++) {
-        f32 mid[3] = { 0.0f, at[end][0][1] + (end == 0 ? 1.0f : 2.2f), at[end][0][2] + (end == 0 ? -4.0f : 7.0f) };
+        f32 mid[3] = { 0.0f, 0.0f, 0.0f };
 
+        if (num[end] == 0) {
+            continue;
+        }
+        mid[1] = at[end][0][1] + (end == 0 ? 1.0f : 2.2f);
+        mid[2] = at[end][0][2] + (end == 0 ? -4.0f : 7.0f);
         for (j = 0; j < 2; j++) {
             for (side = 0; side < 2; side++) {
                 f32 q[3] = { side == 0 ? -at[end][j][0] : at[end][j][0], at[end][j][1], at[end][j][2] + (end == 0 ? 0.35f : -0.35f) };
@@ -248,13 +291,10 @@ static const Places *PlacesOf(const CarA *car) {
             }
         }
         ToBone(&bones[p->bone * 16], mid, p->mid[end]);
-        k = 1 + (SDL_memcmp(at[end][0], at[end][1], sizeof(at[end][0])) != 0);
-        if (end == 0) {
-            p->numFront = k;
-        } else {
-            p->numBack = k;
-        }
     }
+    p->numFront = num[0];
+    p->numBack = num[1];
+    p->known = 1;
     return p;
 }
 
@@ -554,6 +594,9 @@ void Port_LightsCast(void) {
             continue;
         }
         on = near[i]->on * SDL_min((thrown - sqrtf(dist[i])) / (0.3f * thrown), 1.0f) * (i == 0 ? 1.0f : 0.7f);
+        if (p->numFront == 0) {
+            goto back;
+        }
         At(car, p, p->mid[0], from);
         for (k = 0; k < 3; k++) {
             dir[k] = ahead[k] - up[k] * 0.07f;
@@ -567,7 +610,8 @@ void Port_LightsCast(void) {
         }
         Point(&a, from, dir, side, over, 0.90f, 0.42f, AHEAD);
         Throw(&a, white, 0.94f * on, 0.21f * on, car);
-        if (dist[i] < 300.0f * 300.0f) {
+    back:
+        if (p->numBack != 0 && dist[i] < 300.0f * 300.0f) {
             At(car, p, p->mid[1], from);
             for (k = 0; k < 3; k++) {
                 dir[k] = -ahead[k] - up[k] * 0.38f;
@@ -627,8 +671,73 @@ static f32 Facing(const f32 *at, const f32 *dir, const f32 *eye) {
     return c <= 0.0f ? 0.0f : c * (0.35f + 0.65f * c * c * c);
 }
 
-void Port_LightsGlow(void) {
+static void Ready(void) {
+    static const u8 of[6] = { 0, 1, 2, 0, 2, 3 };
+    int i, k;
+
+    q.n = 0;
+    for (i = 0; !q.ready && i < MOST; i++) {
+        for (k = 0; k < 6; k++) {
+            q.idx[i * 6 + k] = (u16)(i * 4 + of[k]);
+        }
+    }
+    q.ready = 1;
+}
+
+/* wide: how large they are, 1 as in the game. */
+static void CarGlows(const GfxWindow *win, const CarA *car, const Places *p, f32 on, f32 brake, f32 wide) {
     static const f32 white[3] = { 1.0f, 0.95f, 0.84f }, red[3] = { 1.0f, 0.10f, 0.06f };
+    const f32 *ahead = &car->base.axis[2].x, *eye = &win->cameraPos.x;
+    f32 back[3] = { -ahead[0], -ahead[1], -ahead[2] }, at[3], see;
+    int side, j;
+
+    for (side = 0; side < 2; side++) {
+        for (j = 0; j < p->numFront; j++) {
+            At(car, p, p->front[j][side], at);
+            see = Facing(at, ahead, eye) * on * (j == 0 ? 1.0f : 0.6f);
+            Glow(win, at, 5.0f * wide, white, 0.40f * see);
+            Glow(win, at, 1.3f * wide, white, 0.95f * see);
+        }
+        for (j = 0; j < p->numBack; j++) {
+            At(car, p, p->back[j][side], at);
+            see = Facing(at, back, eye) * on * (j == 0 ? 1.0f : 0.8f);
+            Glow(win, at, (2.6f + 1.6f * brake) * wide, red, (0.30f + 0.45f * brake) * see);
+            Glow(win, at, (0.9f + 0.3f * brake) * wide, red, (0.60f + 0.40f * brake) * see);
+        }
+    }
+}
+
+/* All of them drawn. */
+static void Flush(void) {
+    if (q.n > 0) {
+        GXPortMesh mesh;
+
+        SDL_zero(mesh);
+        mesh.pos = (const u8 *)q.pos;
+        mesh.uv = (const u8 *)q.uv;
+        mesh.clr = (const u8 *)q.clr;
+        mesh.posStride = 16;
+        mesh.uvStride = 8;
+        mesh.clrStride = 4;
+        g_state.worldIsIdentity = 0;    /* (the sprites drawn before leave the camera's own) */
+        Gfx_SetWorldMatrix(NULL);
+        Render_StateBlendMode(2);
+        Render_SetTextureHandle(Port_SkyPicture(PORT_PIC_HALO));
+        GX_PortDrawIndexed(&mesh, GX_TRIANGLES, q.idx, (u32)q.n * 6, GX_PORT_USE_CLR | GX_PORT_USE_UV | GX_PORT_NOCULL);
+    }
+}
+
+static struct {
+    const CarA *car;
+    f32 brake;
+} s_stage;                          /* in no race (Port_Stage.h): this frame's */
+
+void Port_LightsStage(const CarA *car, f32 brake) {
+    s_stage.car = car;
+    s_stage.brake = brake;
+}
+
+void Port_LightsGlow(void) {
     const GfxWindow *win = GetRenderWindow();
     const f32 *eye = &win->cameraPos.x;
     const SkyLamp *lamps;
@@ -636,21 +745,18 @@ void Port_LightsGlow(void) {
     f32 dist[SHOWN];
     f32 dark, far;
     u32 num, i;
-    int n, k, side, j;
+    int n, k;
 
+    Ready();
     if (GETP(g_worldData.world) == NULL) {
-        return;
-    }
-    q.n = 0;
-    if (!q.ready) {
-        static const u8 of[6] = { 0, 1, 2, 0, 2, 3 };
+        const Places *p = s_stage.car != NULL ? PlacesOf(s_stage.car) : NULL;
 
-        for (i = 0; i < MOST; i++) {
-            for (k = 0; k < 6; k++) {
-                q.idx[i * 6 + k] = (u16)(i * 4 + of[k]);
-            }
+        if (p != NULL) {
+            CarGlows(win, s_stage.car, p, 1.0f, s_stage.brake, 0.6f);
+            Flush();
         }
-        q.ready = 1;
+        s_stage.car = NULL;
+        return;
     }
     lamps = Port_SkyLamps(&num);
     dark = Port_LightsSetting() ? Port_SkyGlow() : 0.0f;
@@ -690,38 +796,10 @@ void Port_LightsGlow(void) {
     for (i = 0; i < (u32)n; i++) {
         const CarA *car = near[i]->car;
         const Places *p = PlacesOf(car);
-        const f32 *ahead = &car->base.axis[2].x;
-        f32 back[3] = { -ahead[0], -ahead[1], -ahead[2] }, at[3], see;
 
-        for (side = 0; p != NULL && side < 2; side++) {
-            for (j = 0; j < p->numFront; j++) {
-                At(car, p, p->front[j][side], at);
-                see = Facing(at, ahead, eye) * near[i]->on * (j == 0 ? 1.0f : 0.6f);
-                Glow(win, at, 5.0f, white, 0.40f * see);
-                Glow(win, at, 1.3f, white, 0.95f * see);
-            }
-            for (j = 0; j < p->numBack; j++) {
-                At(car, p, p->back[j][side], at);
-                see = Facing(at, back, eye) * near[i]->on * (j == 0 ? 1.0f : 0.8f);
-                Glow(win, at, 2.6f + 1.6f * near[i]->brake, red, (0.30f + 0.45f * near[i]->brake) * see);
-                Glow(win, at, 0.9f + 0.3f * near[i]->brake, red, (0.60f + 0.40f * near[i]->brake) * see);
-            }
+        if (p != NULL) {
+            CarGlows(win, car, p, near[i]->on, near[i]->brake, 1.0f);
         }
     }
-    if (q.n > 0) {
-        GXPortMesh mesh;
-
-        SDL_zero(mesh);
-        mesh.pos = (const u8 *)q.pos;
-        mesh.uv = (const u8 *)q.uv;
-        mesh.clr = (const u8 *)q.clr;
-        mesh.posStride = 16;
-        mesh.uvStride = 8;
-        mesh.clrStride = 4;
-        g_state.worldIsIdentity = 0;    /* (the sprites drawn before leave the camera's own) */
-        Gfx_SetWorldMatrix(NULL);
-        Render_StateBlendMode(2);
-        Render_SetTextureHandle(Port_SkyPicture(PORT_PIC_HALO));
-        GX_PortDrawIndexed(&mesh, GX_TRIANGLES, q.idx, (u32)q.n * 6, GX_PORT_USE_CLR | GX_PORT_USE_UV | GX_PORT_NOCULL);
-    }
+    Flush();
 }

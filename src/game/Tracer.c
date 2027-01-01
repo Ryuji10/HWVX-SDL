@@ -27,7 +27,7 @@ _Static_assert(offsetof(TracerDef, frames) == 0x58, "TracerDef.frames");
 typedef struct TracerThing {
     Thing base;                 /* 0x00 */
     u16 look;                   /* 0xAC port: the nitro's (Port_Nitro.h) */
-    u8 padAE[2];                /* 0xAE */
+    u16 size;                   /* 0xAE port: how much wider than its def says, in 256ths (Port_Nitro.h) */
     PTR32(TracerDef) def;       /* 0xB0 */
     u32 index;                  /* 0xB4 into tracers[] */
 } TracerThing;
@@ -77,6 +77,7 @@ s32 Tracer_Init(TracerThing *thing, TracerParams *data) {
 
     Thing_Init(thing, 0);
     thing->look = Port_NitroTrail();    /* port */
+    thing->size = (u16)(Port_NitroSize() * 256.0f + 0.5f);
     SETP(thing->def, GETP(data->def));
     thing->base.pos = data->pos;
     thing->index = Tracer_FindFree();
@@ -138,6 +139,7 @@ s32 Tracer_Move(TracerThing *thing) {
     TracerDef *def = GETP(thing->def);
     TracerPoint *pt;
     s8 tick;
+    f32 length = def->length * (f32)thing->size / 256.0f, endLength = def->endLength * (f32)thing->size / 256.0f;      /* port */
 
     if (thing->index >= PORT_TRACER_TRAILS) {   /* EXPERIMENT: the thing that got no trail */
         return 1;
@@ -191,22 +193,22 @@ s32 Tracer_Move(TracerThing *thing) {
     }
     switch (def->axis) {
     case 0:
-        AccumulateVector(&thing->base.axis[0], &thing->base.pos, pt->pos, def->length);
-        AccumulateVector(&thing->base.axis[0], &thing->base.pos, pt->vel, -def->length);
-        PSVECScale(&thing->base.axis[0], pt->posDelta, -(def->length - def->endLength) / 14.0f);
-        PSVECScale(&thing->base.axis[0], pt->velDelta, (def->length - def->endLength) / 14.0f);
+        AccumulateVector(&thing->base.axis[0], &thing->base.pos, pt->pos, length);
+        AccumulateVector(&thing->base.axis[0], &thing->base.pos, pt->vel, -length);
+        PSVECScale(&thing->base.axis[0], pt->posDelta, -(length - endLength) / 14.0f);
+        PSVECScale(&thing->base.axis[0], pt->velDelta, (length - endLength) / 14.0f);
         break;
     case 1:
-        AccumulateVector(&thing->base.axis[1], &thing->base.pos, pt->pos, def->length);
-        AccumulateVector(&thing->base.axis[1], &thing->base.pos, pt->vel, -def->length);
-        PSVECScale(&thing->base.axis[1], pt->posDelta, -(def->length - def->endLength) / 14.0f);
-        PSVECScale(&thing->base.axis[1], pt->velDelta, (def->length - def->endLength) / 14.0f);
+        AccumulateVector(&thing->base.axis[1], &thing->base.pos, pt->pos, length);
+        AccumulateVector(&thing->base.axis[1], &thing->base.pos, pt->vel, -length);
+        PSVECScale(&thing->base.axis[1], pt->posDelta, -(length - endLength) / 14.0f);
+        PSVECScale(&thing->base.axis[1], pt->velDelta, (length - endLength) / 14.0f);
         break;
     case 2:
-        AccumulateVector(&thing->base.axis[2], &thing->base.pos, pt->pos, def->length);
-        AccumulateVector(&thing->base.axis[2], &thing->base.pos, pt->vel, -def->length);
-        PSVECScale(&thing->base.axis[2], pt->posDelta, -(def->length - def->endLength) / 14.0f);
-        PSVECScale(&thing->base.axis[2], pt->velDelta, (def->length - def->endLength) / 14.0f);
+        AccumulateVector(&thing->base.axis[2], &thing->base.pos, pt->pos, length);
+        AccumulateVector(&thing->base.axis[2], &thing->base.pos, pt->vel, -length);
+        PSVECScale(&thing->base.axis[2], pt->posDelta, -(length - endLength) / 14.0f);
+        PSVECScale(&thing->base.axis[2], pt->velDelta, (length - endLength) / 14.0f);
         break;
     }
     pt->texCoord = tr->texScroll;

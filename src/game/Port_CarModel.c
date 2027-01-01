@@ -8,7 +8,8 @@
  * and towards -Y), a car about 18 long; one far from that is made 19 long. What an object is, its name says (capitals don't matter):
  *
  *   Wheel front left ...   a wheel, four of them; "front" and "left" may be left out where its place shows it. None:
- *                          the wheels of the car it is made from
+ *                          the wheels of the car it is made from, where they are on it. A "Wheel front left stand-in"
+ *                          only shows where one goes and how large: that car's own wheel is drawn there, that size
  *   Front left damaged     a corner as it looks once it is broken; "Front left" (any name that starts the same, or
  *                          "Loose part") is what it takes the place of. A corner without a damaged one never breaks
  *   Headlight, Taillight   where the lamps shine from, up to two of each a side (any object, an Empty will do: only
@@ -19,9 +20,26 @@
  *   anything else          the body
  *
  * and what a material is, too: "Chrome" is all reflection, in the material's colour; "Paint" the picture with the
- * reflection over it; "Glass" the same, darker and more of a mirror; anything else the picture alone. Without a picture
+ * reflection over it; "Glass" the same, darker and more of a mirror; "Metal" a picture that is a mirror, in its own
+ * colours; anything else the picture alone. Without a picture
  * its color is one. A material's own
- * property "shine" ("59595928": the reflection's colour, then how much) says it exactly.
+ * property "shine" ("59595928": the reflection's colour, then how much; of "Metal", how light it is where nothing bright
+ * is reflected) says it exactly.
+ *
+ * The car's "setup" in mod.jsonc has the last word on all of that, without another export (HWVX Editor writes it: its Mods
+ * page). Places are [left, up, forward] in the model's own space, as large as it is drawn; what isn't there is as the model
+ * has it:
+ *
+ *   "headlights", "taillights"   the left side's, up to two; the right side mirrors them; []: none
+ *   "exhausts"                   where the nitro's flames come out, up to eight; []: none
+ *   "trails"                     where its ribbons start, up to four; without it, at the rear wheels, or (a car made from
+ *                                one of the six that have them on the body) at the exhausts; []: none
+ *                                (an exhaust's and a trail's place can have a fourth number, how large its flame or how wide
+ *                                its ribbon is: 1 as it comes)
+ *   "gadget", "topper"           a place each
+ *   "wheels": {"front", "rear"}  "move" [out, up, forward], "size" and "wide" (1: as they are)
+ *   "materials": {NAME}          "look" ("paint", "glass", "chrome", "metal", "glow", "plain"), "shine" (as above), "color"
+ *                                ("RRGGBB", of one without a picture, or of chrome)
  *
  * The model is moved so that its wheels (its body, without any) stand where those of the car it is made from do, which
  * keeps how it drives. */
@@ -32,15 +50,20 @@
 #include "Motion.h"
 #include "World.h"
 #include "Port_CarModel.h"
+#include "Port_Stage.h"
 #include "Port_Proto.h"
 #include "Port_Skins.h"
 #include "jsonc.h"
 
-enum { MAX_NODES = 512, MAX_MATERIALS = 64, MAX_IMAGES = 32, MAX_BONES = 64, MAX_PARTS = 16, MAX_WHEELS = 8, MAX_CARS = 32, MAX_SIDE = 4096 };
+enum { MAX_NODES = 512, MAX_MATERIALS = 64, MAX_IMAGES = 32, MAX_BONES = 64, MAX_PARTS = 16, MAX_WHEELS = 8, MAX_CARS = 32, MAX_SIDE = 4096,
+       MAX_EXHAUSTS = PORT_CAR_EXHAUSTS, MAX_TRAILS = PORT_CAR_TRAILS, MAX_TURBO = 96 };
 enum { WHAT_BODY, WHAT_WHEEL, WHAT_CORNER, WHAT_DAMAGED, WHAT_HEADLIGHT, WHAT_TAILLIGHT, WHAT_EXHAUST, WHAT_GADGET, WHAT_TOPPER, WHAT_NOTHING };
-enum { TRIGGER_GADGET = 4, TRIGGER_FLAME = 5, TRIGGER_GLOW = 6, TRIGGER_NONE = 99 };      /* SlaveTrigger.type */
+enum { TRIGGER_SPARKS = 1, TRIGGER_GADGET = 4, TRIGGER_FLAME = 5, TRIGGER_GLOW = 6, TRIGGER_RIBBON = 7, TRIGGER_NONE = 99 };      /* SlaveTrigger.type */
+enum { LOOK_PLAIN, LOOK_PAINT, LOOK_GLASS, LOOK_CHROME, LOOK_METAL, LOOK_GLOW, NUM_LOOKS };
+static const char *const s_looks[NUM_LOOKS] = { "plain", "paint", "glass", "chrome", "metal", "glow" };
 
 void *Gfx_PortTextureImage(u16 id);
+void GX_MeshInvalidate(const void *p, u32 size);
 
 typedef f32 Frame[16];                  /* rows as the game has them: three axes, then the place */
 
@@ -51,6 +74,7 @@ typedef struct Node {
     Frame rest;
     f32 lo[3], hi[3];                   /* its mesh, as it stands */
     int front, left;                    /* 1 yes, 0 no: of a wheel, a corner */
+    int standIn;                        /* a wheel's place alone */
 } Node;
 
 typedef struct Picture {                /* as a pack has it (LoadBTF_RAM): the header, then the pixels it points at */
@@ -60,7 +84,11 @@ typedef struct Picture {                /* as a pack has it (LoadBTF_RAM): the h
 } Picture;
 
 typedef struct Material {
+    char name[64];
+    u8 look, set;                       /* LOOK_*; set: the car's "setup" has a word on it */
+    u8 rgb[3];                          /* what colour it is without a picture */
     u16 flags;
+    int metal;                          /* chrome that has a picture (Gfx.h, PORT_METAL) */
     GXColor color;
     int image;                          /* -1: none */
 } Material;
@@ -74,21 +102,36 @@ typedef struct Corner {
     int node, damaged;                  /* the damaged one's node */
 } Corner;
 
+typedef struct Theirs {                 /* a wheel of the car it is made from: the bone it is on, and the size it is given */
+    int bone;
+    f32 wide, radius;                   /* 0: its own */
+} Theirs;
+
+/* What the car's "setup" says of its wheels, front and rear. */
+typedef struct WheelSet {
+    f32 move[3], size, wide;
+    int set;
+} WheelSet;
+
 typedef struct CarModel {
     char *path;
     SDL_Time time;
+    unsigned number;                    /* the car it is made from */
+    JsonNode *setup;                    /* the car's, or NULL: a copy */
     JsonNode *doc;
     const u8 *bin;
     size_t binSize;
     u8 *file;
     char why[160];                      /* it can't be used: NULL-terminated reason, else "" */
 
-    Node node[MAX_NODES];
+    Node node[MAX_NODES], *asRead;      /* asRead: before a setup moved any (kept while it is worked on) */
     int numNodes;
+    WheelSet wheelSet[2];               /* rear, front */
     Material material[MAX_MATERIALS];
     int numMaterials;
     Picture image[MAX_IMAGES];
-    int numImages;
+    int numImages, numOfFile;           /* (after the file's own: plain colours) */
+    Picture dress[MAX_IMAGES];          /* a skin's, in place of those (Port_CarModelDress); data 0: none */
     Use *use;
     int numUses, capUses;
     int triangles;
@@ -96,7 +139,11 @@ typedef struct CarModel {
     /* what the pack's records point at instead of their own, made once for the car it is made from */
     int built;
     MotionPart rigid[1 + MAX_WHEELS + 8];
-    u32 numRigid;
+    u32 numRigid, numOwn;               /* (numOwn: without the wheels of the car it is made from, which follow) */
+    Theirs theirs[MAX_WHEELS];
+    int numTheirs;
+    Geometry *sized[MAX_WHEELS + 8];    /* those wheels at the size asked for, while the pack is loaded */
+    int numSized;
     CarPart part[MAX_PARTS];
     Vector4 partAt[MAX_PARTS];
     CarPartList parts;
@@ -105,11 +152,18 @@ typedef struct CarModel {
     f32 from[2][3], to[2][3];           /* the size of the body of the car it is made from, and of this one */
     Geometry *shadow;
     f32 lamps[2][2][3];                 /* front, back; the two of the left side */
-    int numLamps[2];
-    f32 exhaust[2][3], gadget[3];       /* (right, left) */
-    int numExhaust;
+    int numLamps[2];                    /* -1: none */
+    f32 exhaust[MAX_EXHAUSTS][3], gadget[3];
+    int numExhaust;                     /* -1: it is said that there is none */
+    f32 trail[MAX_TRAILS][3];           /* where the nitro's ribbons start, if that is said */
+    f32 exhaustSize[MAX_EXHAUSTS], trailSize[MAX_TRAILS], turboSize[MAX_TURBO];     /* turboSize: of each of turbo */
+    int numTrails;                      /* -1: none */
+    f32 shift[3], scale;                /* from the model's space to the car's; how much larger than its file */
+    SlaveTrigger turbo[MAX_TURBO] __attribute__((aligned(16)));
     f32 topper[3];                      /* where one sits (Port_CarRoof), if the model says */
     int hasTopper;
+    f32 wheelAt[2][3], wheelSize[2][2];  /* rear, front: the left wheel's middle in the model's space; its radius, how wide */
+    int keep;                           /* it is worked on: what it was read from stays (Port_CarModelWorkshop) */
 
     const DataPack *pack;               /* the pack it is in now */
     const void *info;
@@ -306,19 +360,18 @@ static int WhatIs(const char *name) {
 }
 
 /* What a picture is in the game: its sides multiples of 4, bottom row first. */
-static void ReadPicture(CarModel *c, const void *data, size_t size) {
-    Picture *p = &c->image[c->numImages];
+static const char *ReadInto(Picture *p, const void *data, size_t size) {
     int w = 0, h = 0, y;
     u8 *px, *up, *gx = NULL;
 
     SDL_zerop(p);
     p->id = -1;
-    c->numImages++;
     px = data != NULL ? Port_PictureDecode(NULL, data, size, &w, &h) : NULL;
     if (px == NULL || w < 4 || h < 4 || w > MAX_SIDE || h > MAX_SIDE) {
+        const char *why = px == NULL ? "a picture in it is no PNG or JPEG" : "a picture in it is over 4096 pixels a side";
+
         SDL_free(px);
-        Fail(c, px == NULL ? "a picture in it is no PNG or JPEG" : "a picture in it is over 4096 pixels a side");
-        return;
+        return why;
     }
     if ((w | h) & 3) {          /* what sticks out over a multiple of 4 is left off */
         for (y = 0; y < (h & ~3); y++) {
@@ -339,14 +392,22 @@ static void ReadPicture(CarModel *c, const void *data, size_t size) {
     }
     SDL_free(px);
     if (gx == NULL) {
-        Fail(c, "out of memory");
-        return;
+        return "out of memory";
     }
     p->head[0] = SDL_Swap16(1);         /* RGBA8 */
     p->head[1] = SDL_Swap16((u16)w);
     p->head[2] = SDL_Swap16((u16)h);
     p->head[3] = 0;                     /* no smaller copies */
     p->data = HND(gx);
+    return NULL;
+}
+
+static void ReadPicture(CarModel *c, const void *data, size_t size) {
+    const char *why = ReadInto(&c->image[c->numImages++], data, size);
+
+    if (why != NULL) {
+        Fail(c, why);
+    }
 }
 
 /* A picture of one colour, for a material without one: its number, or -1. */
@@ -385,38 +446,83 @@ static void ReadMaterials(CarModel *c) {
     for (x = x != NULL ? x->child : NULL; x != NULL && c->numMaterials < MAX_MATERIALS; x = x->next) {
         const JsonNode *pbr = Json_Get(x, "pbrMetallicRoughness"), *tex = Json_Get(pbr, "baseColorTexture");
         const char *name = Json_GetString(x, "name", ""), *shine = Json_GetString(Json_Get(x, "extras"), "shine", NULL);
+        const JsonNode *set = Json_Get(Json_Get(c->setup, "materials"), name);
+        const char *look = Json_GetString(set, "look", ""), *color = Json_GetString(set, "color", "");
         const JsonNode *coat = Json_Get(Json_Get(x, "extensions"), "KHR_materials_clearcoat");
         Material *m = &c->material[c->numMaterials++];
         f32 rgb[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        int k;
         long long i = tex != NULL ? Json_GetInt(Json_At(Json_Get(c->doc, "textures"), (int)Json_GetInt(tex, "index", -1)), "source", -1) : -1;
 
         Floats(Json_Get(pbr, "baseColorFactor"), rgb, 4);
-        m->image = i >= 0 && i < c->numImages ? (int)i : -1;
+        SDL_strlcpy(m->name, name, sizeof(m->name));
+        m->image = i >= 0 && i < c->numOfFile ? (int)i : -1;
+        m->set = set != NULL;
+        for (k = 0; k < 3; k++) {
+            m->rgb[k] = Shown(rgb[k]);
+        }
+        if (SDL_strlen(color) == 6) {
+            u32 v = (u32)SDL_strtoul(color, NULL, 16);
+
+            m->rgb[0] = (u8)(v >> 16);
+            m->rgb[1] = (u8)(v >> 8);
+            m->rgb[2] = (u8)v;
+        }
+        if (SDL_strncasecmp(name, "chrome", 6) == 0 || (m->image < 0 && Json_GetInt(pbr, "metallicFactor", 1) > 0)) {
+            m->look = LOOK_CHROME;
+        } else if (SDL_strncasecmp(name, "glass", 5) == 0 || SDL_strncasecmp(name, "window", 6) == 0) {
+            m->look = LOOK_GLASS;
+        } else if (SDL_strncasecmp(name, "metal", 5) == 0 && SDL_strncasecmp(name, "metallic", 8) != 0) {
+            m->look = LOOK_METAL;
+        } else if (SDL_strncasecmp(name, "glow", 4) == 0) {
+            m->look = LOOK_GLOW;
+        } else if (SDL_strncasecmp(name, "paint", 5) == 0 || coat != NULL) {
+            m->look = LOOK_PAINT;
+        } else {
+            m->look = LOOK_PLAIN;
+        }
+        for (k = 0; k < NUM_LOOKS; k++) {
+            if (SDL_strcasecmp(look, s_looks[k]) == 0 && k != m->look) {
+                m->look = (u8)k;
+                shine = NULL;           /* (the file's is of another look) */
+            }
+        }
         m->flags = 0x0804;
         SDL_zero(m->color);
-        if (SDL_strncasecmp(name, "chrome", 6) == 0 || (m->image < 0 && Json_GetInt(pbr, "metallicFactor", 1) > 0)) {
+        switch (m->look) {
+        case LOOK_CHROME:
             m->flags = 0x0806;
             m->image = -1;
-            m->color.r = Shown(rgb[0]);
-            m->color.g = Shown(rgb[1]);
-            m->color.b = Shown(rgb[2]);
+            m->color.r = m->rgb[0];
+            m->color.g = m->rgb[1];
+            m->color.b = m->rgb[2];
             m->color.a = 0xFF;
-        } else if (SDL_strncasecmp(name, "glass", 5) == 0 || SDL_strncasecmp(name, "window", 6) == 0) {
+            break;
+        case LOOK_GLASS:
             m->flags = 0x0814;
             m->color.r = 0x66;
             m->color.g = 0x70;
             m->color.b = 0x7E;
             m->color.a = 0x30;
-        } else if (SDL_strncasecmp(name, "glow", 4) == 0) {
+            break;
+        case LOOK_METAL:
+            m->metal = 1;
+            m->color.r = m->color.g = m->color.b = 0xFF;
+            m->color.a = 0x50;
+            break;
+        case LOOK_GLOW:
             m->flags = 0x0800;          /* (not lit) */
-        } else if (SDL_strncasecmp(name, "paint", 5) == 0 || coat != NULL) {
+            break;
+        case LOOK_PAINT:
             m->flags = 0x0814;
             m->color.r = m->color.g = m->color.b = 0x59;
             m->color.a = 0x28;
+            break;
         }
-        if (m->image < 0 && !(m->flags & 2)) {
-            m->image = PlainPicture(c, Shown(rgb[0]), Shown(rgb[1]), Shown(rgb[2]));
+        if (m->image < 0 && m->look != LOOK_CHROME) {
+            m->image = PlainPicture(c, m->rgb[0], m->rgb[1], m->rgb[2]);
         }
+        shine = Json_GetString(set, "shine", m->look == LOOK_CHROME && color[0] != 0 ? NULL : shine);
         if (shine != NULL && SDL_strlen(shine) == 8) {
             u32 v = (u32)SDL_strtoul(shine, NULL, 16);
 
@@ -499,6 +605,7 @@ static void ReadNodes(CarModel *c) {
         n->what = WHAT_BODY;
         for (round = 0; up >= 0 && round < MAX_NODES && n->what == WHAT_BODY; round++, up = c->node[up].parent) {
             n->what = WhatIs(c->node[up].name);
+            n->standIn = n->what == WHAT_WHEEL && (Has(c->node[up].name, "stand-in") || Has(c->node[up].name, "stand in"));
         }
         Empty(n->lo, n->hi);
         for (p = n->mesh >= 0 && prims != NULL ? prims->child : NULL; p != NULL; p = p->next) {
@@ -551,6 +658,7 @@ static void Sides(CarModel *c) {
         }
         lo[2] *= k;
         hi[2] *= k;
+        c->scale = k;
         Port_Log("cars: %s is %.2f long: drawn %.2f times as large", c->path, (double)(19.0f / k), (double)k);
     }
     mid = lo[2] <= hi[2] ? (lo[2] + hi[2]) * 0.5f : 0.0f;
@@ -559,6 +667,57 @@ static void Sides(CarModel *c) {
 
         n->front = Has(n->name, "front") ? 1 : Has(n->name, "rear") || Has(n->name, "back") ? 0 : (n->lo[2] + n->hi[2]) * 0.5f > mid;
         n->left = Has(n->name, "left") ? 1 : Has(n->name, "right") ? 0 : n->lo[0] + n->hi[0] > 0.0f;
+    }
+}
+
+/* The wheels where the car's setup has them, and as large: about their middles. */
+static void MoveWheels(CarModel *c) {
+    const JsonNode *wheels = Json_Get(c->setup, "wheels");
+    int front, left, i, k;
+
+    for (front = 0; front < 2; front++) {
+        const JsonNode *x = Json_Get(wheels, front ? "front" : "rear");
+        WheelSet *set = &c->wheelSet[front];
+
+        SDL_zerop(set);
+        set->size = set->wide = 1.0f;
+        if (x == NULL) {
+            continue;
+        }
+        set->set = 1;
+        Floats(Json_Get(x, "move"), set->move, 3);
+        set->size = SDL_clamp((f32)Json_GetNumber(x, "size", 1.0), 0.2f, 5.0f);
+        set->wide = SDL_clamp((f32)Json_GetNumber(x, "wide", 1.0), 0.2f, 5.0f);
+        for (left = 0; left < 2; left++) {
+            f32 lo[3], hi[3], grow[3] = { set->wide, set->size, set->size };
+            Frame way;
+
+            Empty(lo, hi);
+            for (i = 0; i < c->numNodes; i++) {
+                const Node *n = &c->node[i];
+
+                if (n->what == WHAT_WHEEL && n->front == front && n->left == left) {
+                    Grow(lo, hi, n->lo);
+                    Grow(lo, hi, n->hi);
+                }
+            }
+            Identity(way);
+            for (k = 0; k < 3; k++) {
+                way[k * 5] = grow[k];
+                way[12 + k] = (lo[k] + hi[k]) * 0.5f * (1.0f - grow[k]) + (k == 0 && !left ? -set->move[k] : set->move[k]);
+            }
+            for (i = 0; i < c->numNodes; i++) {
+                Node *n = &c->node[i];
+
+                if (n->what == WHAT_WHEEL && n->front == front && n->left == left) {
+                    Times(n->rest, way, n->rest);
+                    for (k = 0; k < 3; k++) {
+                        n->lo[k] = n->lo[k] * grow[k] + way[12 + k];
+                        n->hi[k] = n->hi[k] * grow[k] + way[12 + k];
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -859,6 +1018,9 @@ static Geometry *Shape(CarModel *c, Corners *s) {
         tris[s->numTri[i]] = 0;
         grp[groups].flags = c->material[i].flags;
         grp[groups].color = c->material[i].color;
+        if (c->material[i].metal) {
+            SDL_memcpy(grp[groups].pad08, PORT_METAL, 4);
+        }
         grp[groups].texture = 0xFFFF;
         grp[groups].dlSize = (u32)s->numTri[i] / 3;
         SETP(grp[groups].displayList, (void *)tris);
@@ -974,11 +1136,79 @@ static int SameWheel(const Node *a, const Node *b) {
     return a->what == WHAT_WHEEL && b->what == WHAT_WHEEL && a->front == b->front && a->left == b->left;
 }
 
+/* A wheel's bone goes where its middle is to be; the one a front wheel is steered by goes with it. */
+static void PutBone(CarModel *c, const f32 *bones, const int *parent, u32 num, u32 bone, int body, const f32 *hub) {
+    int up = bone < num ? parent[bone] : -1, k;
+    Frame back;
+
+    Identity(back);
+    if (up >= 0 && up != body && c->pose[up].numChildren == 1) {
+        int top = parent[up];
+        f32 at[3];
+
+        for (k = 0; k < 3; k++) {
+            at[k] = hub[k] - (bones[bone * 16 + 12 + (u32)k] - bones[up * 16 + 12 + k]);
+        }
+        if (top < 0 || Back(&bones[top * 16], back)) {
+            Through(back, at, 1.0f, c->pose[up].pos);
+        }
+    } else if (up < 0 || Back(&bones[up * 16], back)) {
+        f32 local[3];
+
+        Through(back, hub, 1.0f, local);
+        SDL_memcpy(c->pose[bone].pos, local, sizeof(local));
+    }
+}
+
+static void MeasureWheel(const MotionAnim *model, u32 bone, PortCarWheel *o);
+
+/* A list of places of the car's setup, in the car's space: how many, 0 for no such list, -1 for an empty one. size: how
+ * large each is, or NULL. */
+static int Spots(const CarModel *c, const char *key, f32 (*out)[3], f32 *size, int max) {
+    const JsonNode *list = Json_Get(c->setup, key), *x;
+    int n = 0, k;
+
+    if (list == NULL || list->type != JSON_ARRAY) {
+        return 0;
+    }
+    for (x = list->child; x != NULL && n < max; x = x->next) {
+        if (x->type == JSON_ARRAY && x->count >= 3) {
+            SDL_zeroa(out[n]);
+            Floats(x, out[n], 3);
+            for (k = 0; k < 3; k++) {
+                out[n][k] = SDL_clamp(out[n][k], -60.0f, 60.0f) + c->shift[k];
+            }
+            if (size != NULL) {
+                f32 all[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+                Floats(x, all, SDL_min(x->count, 4));
+                size[n] = SDL_clamp(all[3], 0.1f, 10.0f);
+            }
+            n++;
+        }
+    }
+    return n > 0 ? n : -1;
+}
+
+static int Spot(const CarModel *c, const char *key, f32 *out) {
+    const JsonNode *x = Json_Get(c->setup, key);
+    int k;
+
+    if (x == NULL || x->type != JSON_ARRAY || x->count < 3) {
+        return 0;
+    }
+    Floats(x, out, 3);
+    for (k = 0; k < 3; k++) {
+        out[k] = SDL_clamp(out[k], -60.0f, 60.0f) + c->shift[k];
+    }
+    return 1;
+}
+
 static void Build(CarModel *c, CarAInfo *ci, MotionAnim *model, CreatureSkeleton *skel) {
     static f32 bones[MAX_BONES * 16] __attribute__((aligned(16)));
     const CarPartList *was = GETP(model->parts);
     int parent[MAX_BONES], wheelNode[MAX_WHEELS], body = -1, i, k, w, numWheels = (int)SDL_min(ci->numWheels, (u32)MAX_WHEELS), own = 0, corners;
-    f32 mlo[3], mhi[3], shift[3] = { 0.0f, 0.0f, 0.0f };
+    f32 mlo[3], mhi[3], shift[3] = { 0.0f, 0.0f, 0.0f }, mid = 0.0f, drop[3] = { 0.0f, 0.0f, 0.0f };
     Frame toBody, move, m;
     u32 most = 0;
     Corners s;
@@ -1034,13 +1264,12 @@ static void Build(CarModel *c, CarAInfo *ci, MotionAnim *model, CreatureSkeleton
     for (i = 0; i < c->numNodes; i++) {
         own += c->node[i].what == WHAT_WHEEL;
     }
+    for (w = 0; w < numWheels; w++) {
+        mid += bones[GETP(ci->wheels)[w].bone * 16 + 14] / (f32)numWheels;
+    }
     if (own > 0) {
         f32 ground[2] = { 0.0f, 0.0f }, lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
-        f32 mid = 0.0f;
 
-        for (w = 0; w < numWheels; w++) {
-            mid += bones[GETP(ci->wheels)[w].bone * 16 + 14] / (f32)numWheels;
-        }
         for (w = 0; w < numWheels; w++) {
             const f32 *at = &bones[GETP(ci->wheels)[w].bone * 16 + 12];
             const Node *n;
@@ -1079,7 +1308,25 @@ static void Build(CarModel *c, CarAInfo *ci, MotionAnim *model, CreatureSkeleton
             shift[1] = c->from[0][1] - mlo[1];
             shift[2] = (c->from[0][2] + c->from[1][2] - mlo[2] - mhi[2]) * 0.5f;
         }
+        if (numWheels > 0 && (c->wheelSet[0].set || c->wheelSet[1].set)) {      /* they stay on the ground: the body goes up or down */
+            f32 z[2][2] = { { 1e9f, -1e9f }, { 1e9f, -1e9f } };
+
+            for (w = 0; w < numWheels; w++) {
+                const f32 *at = &bones[GETP(ci->wheels)[w].bone * 16 + 12];
+                const WheelSet *set = &c->wheelSet[at[2] >= mid];
+
+                drop[1] += (GETP(ci->wheels)[w].offset * (set->size - 1.0f) - set->move[1]) / (f32)numWheels;
+                z[0][0] = SDL_min(z[0][0], at[2]);
+                z[0][1] = SDL_max(z[0][1], at[2]);
+                z[1][0] = SDL_min(z[1][0], at[2] + set->move[2]);
+                z[1][1] = SDL_max(z[1][1], at[2] + set->move[2]);
+            }
+            drop[2] = (z[0][0] + z[0][1] - z[1][0] - z[1][1]) * 0.5f;
+            shift[1] += drop[1];
+            shift[2] += drop[2];
+        }
     }
+    SDL_memcpy(c->shift, shift, sizeof(c->shift));
     Identity(move);
     SDL_memcpy(&move[12], shift, sizeof(shift));
 
@@ -1172,15 +1419,35 @@ static void Build(CarModel *c, CarAInfo *ci, MotionAnim *model, CreatureSkeleton
         MotionPart *p = &c->rigid[c->numRigid];
 
         if (own == 0) {                         /* those of the car it is made from */
-            for (i = 0; i < (int)model->numRigid; i++) {
-                if (GETP(model->rigid)[i].mtxIndex == bone && c->numRigid < SDL_arraysize(c->rigid)) {
-                    c->rigid[c->numRigid++] = GETP(model->rigid)[i];
+            const f32 *was_ = &bones[bone * 16 + 12];
+            int front = was_[2] >= mid, left = was_[0] >= 0.0f;
+            const WheelSet *set = &c->wheelSet[front];
+            Theirs *t = &c->theirs[c->numTheirs++];
+            PortCarWheel size;
+            f32 hub[3];
+
+            t->bone = (int)bone;
+            SDL_zero(size);
+            MeasureWheel(model, bone, &size);
+            hub[0] = was_[0] + (size.first >= 0 ? (size.x[0] + size.x[1]) * 0.5f : 0.0f) + (left ? set->move[0] : -set->move[0]);
+            hub[1] = was_[1] + set->move[1] + drop[1];
+            hub[2] = was_[2] + set->move[2] + drop[2];
+            if (size.first >= 0 && (c->wheelSet[0].set || c->wheelSet[1].set)) {
+                t->wide = (size.x[1] - size.x[0]) * set->wide;
+                t->radius = size.radius * set->size;
+                c->radius[w] = GETP(ci->wheels)[w].offset * set->size;
+                PutBone(c, bones, parent, skel->numBones, bone, body, hub);
+            }
+            if (left || c->wheelSize[front][0] == 0.0f) {
+                for (k = 0; k < 3; k++) {
+                    c->wheelAt[front][k] = (k == 0 ? SDL_fabsf(hub[0]) : hub[k]) - shift[k];
                 }
+                c->wheelSize[front][0] = size.radius * set->size;
+                c->wheelSize[front][1] = (size.x[1] - size.x[0]) * set->wide;
             }
         } else {
             const Node *n = &c->node[wheelNode[w]];
-            f32 nlo[3], nhi[3], hub[3], local[3];
-            int up = bone < skel->numBones ? parent[bone] : -1;
+            f32 nlo[3], nhi[3], hub[3];
             Frame back;
 
             Empty(nlo, nhi);
@@ -1193,25 +1460,14 @@ static void Build(CarModel *c, CarAInfo *ci, MotionAnim *model, CreatureSkeleton
             for (k = 0; k < 3; k++) {
                 hub[k] = (nlo[k] + nhi[k]) * 0.5f + shift[k];
             }
-            if (up >= 0 && up != body && c->pose[up].numChildren == 1) {
-                int top = parent[up];
-                f32 at[3], *was_ = &bones[bone * 16 + 12], *upWas = &bones[up * 16 + 12];
-                Frame topBack;
-
+            if (n->left || c->wheelSize[n->front][0] == 0.0f) {
                 for (k = 0; k < 3; k++) {
-                    at[k] = hub[k] - (was_[k] - upWas[k]);
+                    c->wheelAt[n->front][k] = k == 0 ? SDL_fabsf(hub[0]) : hub[k] - shift[k];
                 }
-                Identity(topBack);
-                if (top < 0 || Back(&bones[top * 16], topBack)) {
-                    Through(topBack, at, 1.0f, c->pose[up].pos);
-                }
-            } else {
-                Identity(back);
-                if (up < 0 || Back(&bones[up * 16], back)) {
-                    Through(back, hub, 1.0f, local);
-                    SDL_memcpy(c->pose[bone].pos, local, sizeof(local));
-                }
+                c->wheelSize[n->front][0] = c->radius[w];
+                c->wheelSize[n->front][1] = nhi[0] - nlo[0];
             }
+            PutBone(c, bones, parent, skel->numBones, bone, body, hub);
             /* about its own middle, turned as the bone is */
             SDL_memcpy(m, &bones[bone * 16], sizeof(m));
             SDL_memcpy(&m[12], hub, sizeof(hub));
@@ -1219,6 +1475,12 @@ static void Build(CarModel *c, CarAInfo *ci, MotionAnim *model, CreatureSkeleton
                 continue;
             }
             Times(move, back, back);
+            if (n->standIn) {
+                c->theirs[c->numTheirs].bone = (int)bone;
+                c->theirs[c->numTheirs].wide = nhi[0] - nlo[0];
+                c->theirs[c->numTheirs++].radius = c->radius[w];
+                continue;
+            }
             for (i = 0; i < c->numNodes; i++) {
                 if (SameWheel(&c->node[i], n)) {
                     AddMesh(c, &s, &c->node[i], back);
@@ -1293,7 +1555,7 @@ static void Build(CarModel *c, CarAInfo *ci, MotionAnim *model, CreatureSkeleton
         }
         if (end >= 0 && at[0] >= 0.0f && c->numLamps[end] < 2) {        /* (the left ones; the right are as they are) */
             SDL_memcpy(c->lamps[end][c->numLamps[end]++], at, sizeof(at));
-        } else if (n->what == WHAT_EXHAUST && c->numExhaust < 2) {
+        } else if (n->what == WHAT_EXHAUST && c->numExhaust < MAX_EXHAUSTS) {
             SDL_memcpy(c->exhaust[c->numExhaust++], at, sizeof(at));
         } else if (n->what == WHAT_GADGET) {
             SDL_memcpy(c->gadget, at, sizeof(at));
@@ -1302,11 +1564,38 @@ static void Build(CarModel *c, CarAInfo *ci, MotionAnim *model, CreatureSkeleton
             c->hasTopper = 1;
         }
     }
+    /* the setup's word on them */
     for (i = 0; i < 2; i++) {
+        f32 at[2][3];
+        int n = Spots(c, i == 0 ? "headlights" : "taillights", at, NULL, 2);
+
+        for (k = 0; k < n; k++) {
+            at[k][0] = SDL_fabsf(at[k][0]);
+        }
+        if (n != 0) {
+            SDL_memcpy(c->lamps[i], at, sizeof(at));
+            c->numLamps[i] = n;
+        }
         if (c->numLamps[i] == 1) {
             SDL_memcpy(c->lamps[i][1], c->lamps[i][0], sizeof(c->lamps[i][0]));
         }
     }
+    {
+        f32 at[MAX_EXHAUSTS][3];
+
+        for (i = 0; i < MAX_EXHAUSTS; i++) {
+            c->exhaustSize[i] = 1.0f;
+        }
+        i = Spots(c, "exhausts", at, c->exhaustSize, MAX_EXHAUSTS);
+        if (i != 0) {
+            SDL_memcpy(c->exhaust, at, sizeof(at));
+            c->numExhaust = i;
+        }
+        c->numTrails = Spots(c, "trails", c->trail, c->trailSize, MAX_TRAILS);
+        Spot(c, "gadget", c->gadget);
+        c->hasTopper |= Spot(c, "topper", c->topper);
+    }
+    c->numOwn = c->numRigid;
     c->built = 1;
 }
 
@@ -1321,14 +1610,96 @@ static void Fit(const CarModel *c, f32 *p) {
     }
 }
 
+/* What the nitro sets off, where this car has its exhausts and where its ribbons start: each exhaust has a flame, a glow and
+ * sparks, as the last of the pipes on its side does on the car it is made from, however many pipes that one has. */
+static void Turbo(CarModel *c, CarASlaveSet *set) {
+    static const u8 kinds[3] = { TRIGGER_GLOW, TRIGGER_FLAME, TRIGGER_SPARKS };
+    const SlaveTrigger *was = GETP(set->list.triggers), *like[2][3] = { { NULL } }, *ribbon[2] = { NULL, NULL };
+    u32 i, n = 0;
+    int k, e, side;
+
+    for (i = 0; i < set->count && was != NULL; i++) {
+        const SlaveTrigger *t = &was[i];
+
+        side = t->pos.x >= 0.0f;
+        for (k = 0; k < 3 && kinds[k] != t->type; k++) {
+        }
+        if (t->id == 0 && (t->pos.x != 0.0f || t->pos.y != 0.0f || t->pos.z != 0.0f)) {
+            if (k < 3 && c->numExhaust != 0) {
+                like[side][k] = like[side][k] == NULL || t->pos.z < like[side][k]->pos.z ? t : like[side][k];
+                continue;
+            }
+            if (t->type == TRIGGER_RIBBON && c->numTrails != 0) {
+                ribbon[side] = ribbon[side] == NULL ? t : ribbon[side];
+                continue;
+            }
+        } else {
+            k = -1;
+            if (t->type == TRIGGER_RIBBON && c->numTrails != 0) {       /* (most cars have theirs on the rear wheels) */
+                ribbon[ribbon[0] != NULL] = t;
+                continue;
+            }
+        }
+        if (n == MAX_TURBO) {
+            continue;
+        }
+        c->turbo[n] = *t;
+        c->turboSize[n] = 1.0f;
+        if (k < 0) {
+            /* (on a wheel, or of all of the car) */
+        } else if (t->type == TRIGGER_RIBBON && c->numExhaust > 0) {     /* behind the exhaust that is the furthest out on its side */
+            f32 out = -1e9f;
+
+            for (e = 0; e < c->numExhaust; e++) {
+                f32 x = side ? c->exhaust[e][0] : -c->exhaust[e][0];
+
+                if (x > out) {
+                    out = x;
+                    SDL_memcpy(&c->turbo[n].pos.x, c->exhaust[e], sizeof(c->exhaust[e]));
+                }
+            }
+        } else {
+            Fit(c, &c->turbo[n].pos.x);
+        }
+        n++;
+    }
+    for (e = 0; e < c->numExhaust; e++) {
+        side = c->exhaust[e][0] >= 0.0f;
+        for (k = 0; k < 3; k++) {
+            const SlaveTrigger *t = like[side][k] != NULL ? like[side][k] : like[!side][k];
+
+            if (t != NULL && n < MAX_TURBO) {
+                c->turbo[n] = *t;
+                c->turboSize[n] = c->exhaustSize[e];
+                SDL_memcpy(&c->turbo[n++].pos.x, c->exhaust[e], sizeof(c->exhaust[e]));
+            }
+        }
+    }
+    for (e = 0; e < c->numTrails; e++) {
+        side = c->trail[e][0] >= 0.0f;
+        if ((ribbon[0] != NULL || ribbon[1] != NULL) && n < MAX_TURBO) {
+            c->turbo[n] = *(ribbon[side] != NULL ? ribbon[side] : ribbon[!side]);
+            c->turbo[n].id = 0;
+            c->turboSize[n] = c->trailSize[e];
+            SDL_memcpy(&c->turbo[n++].pos.x, c->trail[e], sizeof(c->trail[e]));
+        }
+    }
+    SETP(set->list.triggers, c->turbo);
+    set->count = n;
+}
+
 /* What hangs on the car it is made from (its lamps' glow, the nitro's flames, where a gadget sits), where it belongs on
  * this one. */
-static void Hang(const CarModel *c, CarAInfo *ci) {
+static void Hang(CarModel *c, CarAInfo *ci) {
     u32 i, j, lamps[2] = { 0, 0 };
 
     for (i = 0; i < ci->numSlaves; i++) {
         CarASlaveSet *set = &GETP(ci->slaves)[i];
 
+        if (i == 1 && set->count != 0 && GETP(set->list.triggers) != NULL) {
+            Turbo(c, set);
+            continue;
+        }
         for (j = 0; j < set->count && GETP(set->list.triggers) != NULL; j++) {
             SlaveTrigger *t = &GETP(set->list.triggers)[j];
             f32 *p = &t->pos.x;
@@ -1339,20 +1710,16 @@ static void Hang(const CarModel *c, CarAInfo *ci) {
             }
             if (i == 0 && t->type == TRIGGER_GADGET) {
                 SDL_memcpy(p, c->gadget, sizeof(c->gadget));
-            } else if (i == 0 && t->type == TRIGGER_GLOW && p[2] > 0.0f && c->numLamps[0] > 0) {
+            } else if (i == 0 && t->type == TRIGGER_GLOW && p[2] > 0.0f && c->numLamps[0] != 0) {
                 u32 n = lamps[side]++;
 
-                if (n < 2 && (n == 0 || SDL_memcmp(c->lamps[0][0], c->lamps[0][1], sizeof(c->lamps[0][0])) != 0)) {
+                if (n < 2 && c->numLamps[0] > 0 && (n == 0 || SDL_memcmp(c->lamps[0][0], c->lamps[0][1], sizeof(c->lamps[0][0])) != 0)) {
                     p[0] = side ? c->lamps[0][n][0] : -c->lamps[0][n][0];
                     p[1] = c->lamps[0][n][1];
                     p[2] = c->lamps[0][n][2] + 0.15f;
                 } else {
                     t->type = TRIGGER_NONE;
                 }
-            } else if (i == 1 && p[2] < 0.0f && c->numExhaust > 0) {
-                int n = c->numExhaust == 2 && (c->exhaust[1][0] >= c->exhaust[0][0]) == side;
-
-                SDL_memcpy(p, c->exhaust[n], sizeof(c->exhaust[n]));
             } else if (i != 0) {
                 Fit(c, p);
             }
@@ -1396,6 +1763,7 @@ static void Open(CarModel *c, const char *path) {
             ReadPicture(c, c->bin + at, (size_t)len);
         }
     }
+    c->numOfFile = c->numImages;
     ReadMaterials(c);
     ReadNodes(c);
 }
@@ -1408,7 +1776,107 @@ static void Shut(CarModel *c) {
     c->bin = NULL;
 }
 
-static CarModel *Read(const char *path) {
+/* Whether two values are the same. */
+static int Same(const JsonNode *a, const JsonNode *b) {
+    if (a == NULL || b == NULL || a->type != b->type || a->count != b->count) {
+        return a == b;
+    }
+    if ((a->type == JSON_NUMBER && a->number != b->number) || (a->type == JSON_STRING && SDL_strcmp(a->string, b->string) != 0) ||
+        (a->type == JSON_BOOL && a->boolean != b->boolean)) {
+        return 0;
+    }
+    for (a = a->child, b = b->child; a != NULL && b != NULL; a = a->next, b = b->next) {
+        if (((a->key == NULL) != (b->key == NULL)) || (a->key != NULL && SDL_strcmp(a->key, b->key) != 0) || !Same(a, b)) {
+            return 0;
+        }
+    }
+    return a == NULL && b == NULL;
+}
+
+static void DropSized(CarModel *c);
+
+static void DropPicture(Picture *p) {
+    if (p->id >= 0) {
+        Gfx_UnLoadTexture((u16)p->id);
+    }
+    SDL_free(PTR(p->data));
+    SDL_zerop(p);
+    p->id = -1;
+}
+
+static void DropShape(Geometry *g) {
+    if (g != NULL) {
+        u32 size;
+        const void *corners = Port_PropModelCorners(g, &size);
+
+        GX_MeshInvalidate(corners, size);
+        Port_PropModelLetGo(g);
+    }
+}
+
+/* What Build made goes: nothing draws it any more. */
+static void Unbuild(CarModel *c) {
+    u32 i;
+
+    DropSized(c);
+    for (i = 0; i < c->numOwn; i++) {
+        DropShape(GETP(c->rigid[i].geom));
+    }
+    for (i = 0; i < c->parts.count; i++) {
+        DropShape(GETP(c->part[i].geom));
+    }
+    DropShape(c->shadow);
+    SDL_zeroa(c->rigid);
+    SDL_zeroa(c->part);
+    SDL_zero(c->parts);
+    SDL_zeroa(c->radius);
+    SDL_zeroa(c->numLamps);
+    SDL_zeroa(c->wheelSize);
+    c->shadow = NULL;
+    c->numRigid = c->numOwn = 0;
+    c->numTheirs = c->numUses = c->triangles = c->numExhaust = c->numTrails = c->hasTopper = c->built = 0;
+}
+
+/* It with another setup: only while it is worked on. */
+static void Again(CarModel *c, const JsonNode *setup) {
+    Unbuild(c);
+    Json_Free(c->setup);
+    c->setup = setup != NULL ? Json_Clone(setup) : NULL;
+    while (c->numImages > c->numOfFile) {
+        DropPicture(&c->image[--c->numImages]);
+    }
+    c->numMaterials = 0;
+    SDL_zeroa(c->material);
+    ReadMaterials(c);
+    SDL_memcpy(c->node, c->asRead, sizeof(c->node));
+    MoveWheels(c);
+}
+
+static void Free(CarModel *c) {
+    int i;
+
+    Unbuild(c);
+    for (i = 0; i < c->numImages; i++) {
+        DropPicture(&c->image[i]);
+    }
+    for (i = 0; i < MAX_IMAGES; i++) {
+        DropPicture(&c->dress[i]);
+    }
+    Shut(c);
+    Json_Free(c->setup);
+    SDL_free(c->asRead);
+    SDL_free(c->use);
+    SDL_free(c->path);
+    SDL_aligned_free(c);
+}
+
+static int s_workshop;
+
+void Port_CarModelWorkshop(int on) {
+    s_workshop = on;
+}
+
+static CarModel *Read(const char *path, unsigned number, const JsonNode *setup) {
     CarModel *c;
     SDL_PathInfo info;
     int i;
@@ -1417,9 +1885,20 @@ static CarModel *Read(const char *path) {
         Port_Log("cars: no file %s", path);
         return NULL;
     }
+    setup = setup != NULL && setup->type == JSON_OBJECT && setup->count > 0 ? setup : NULL;
     for (i = 0; i < s_num; i++) {
-        if (SDL_strcmp(s_car[i]->path, path) == 0 && s_car[i]->time == info.modify_time) {
-            return s_car[i];
+        c = s_car[i];
+        if (c->number == number && SDL_strcmp(c->path, path) == 0 && c->time == info.modify_time && c->keep == s_workshop && (s_workshop || Same(c->setup, setup))) {
+            if (s_workshop && c->why[0] == 0 && !Same(c->setup, setup)) {
+                Again(c, setup);
+            }
+            return c;
+        }
+    }
+    for (i = s_num - 1; s_workshop && i >= 0; i--) {        /* (one at a time is worked on) */
+        if (s_car[i]->keep && s_car[i]->pack == NULL) {
+            Free(s_car[i]);
+            s_car[i] = s_car[--s_num];
         }
     }
     /* (one that was changed since is read again; what was made of it before stays: something may still draw it) */
@@ -1436,17 +1915,240 @@ static CarModel *Read(const char *path) {
         return NULL;
     }
     SDL_zerop(c);
+    for (i = 0; i < MAX_IMAGES; i++) {
+        c->image[i].id = c->dress[i].id = -1;
+    }
     c->path = SDL_strdup(path);
     c->time = info.modify_time;
+    c->number = number;
+    c->setup = setup != NULL ? Json_Clone(setup) : NULL;
+    c->scale = 1.0f;
+    c->keep = s_workshop;
     s_car[s_num++] = c;
     Open(c, path);
     if (c->why[0] == 0) {
         Sides(c);
+        if (c->keep && (c->asRead = SDL_malloc(sizeof(c->node))) != NULL) {
+            SDL_memcpy(c->asRead, c->node, sizeof(c->node));
+        } else {
+            c->keep = 0;
+        }
+        MoveWheels(c);
     }
     if (c->why[0]) {
         Port_Log("cars: %s can't be used: %s", path, c->why);
     }
     return c;
+}
+
+/* What is on a wheel's bone: its first part, how large the tyre is and where it is across. */
+static void MeasureWheel(const MotionAnim *model, u32 bone, PortCarWheel *o) {
+    int pass, i;
+
+    o->first = -1;
+    o->bone = (int)bone;
+    o->radius = 0.0f;
+    o->x[0] = 1e9f;
+    o->x[1] = -1e9f;
+    /* the tyre is what is furthest out: how wide it is, without an axle or a brake that goes with it */
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < (int)model->numRigid; i++) {
+            const MotionPart *p = &GETP(model->rigid)[i];
+            const Geometry *g = p->mtxIndex == bone ? GETP(p->geom) : NULL;
+            const Geometry *lod = g != NULL && g->numGroups != 0 ? (const Geometry *)GETP(g->groups) : NULL;
+            const u32 *arrays = lod != NULL ? (const u32 *)GETP(lod->lodDistances) : NULL;
+            u32 k, v;
+
+            if (arrays == NULL || arrays[0] == 0 || (lod->portLayout != PORT_LAYOUT_INDEXED && lod->portLayout != PORT_LAYOUT_INDEXED_NOCULL)) {
+                continue;
+            }
+            o->first = o->first < 0 ? i : o->first;
+            for (k = 0; k < lod->numGroups; k++) {
+                const GeometryGroup *grp = &GETP(lod->groups)[k];
+                const u16 *list = GETP(grp->displayList);
+                const f32 (*pos)[4] = PTR(arrays[0]);
+
+                if (list == NULL || (grp->flags & 0x4000) || grp->dlSize > 0x20000 || (list[0] & 0x8000)) {
+                    continue;
+                }
+                for (v = 0; v < grp->dlSize * 3; v++) {
+                    const f32 *q = pos[list[v]];
+                    f32 r = SDL_sqrtf(q[1] * q[1] + q[2] * q[2]);
+
+                    if (pass == 0) {
+                        o->radius = SDL_max(o->radius, r);
+                    } else if (r > o->radius * 0.8f) {
+                        o->x[0] = SDL_min(o->x[0], q[0]);
+                        o->x[1] = SDL_max(o->x[1], q[0]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* A shape of the pack's, made wider and larger: its first level, with corners of its own; the rest stays the pack's. */
+static Geometry *Sized(const Geometry *g, const f32 *scale, const f32 *shift) {
+    enum { HEAD = 0x50 };
+    const Geometry *from = g != NULL && g->numGroups != 0 ? (const Geometry *)GETP(g->groups) : NULL;
+    const u32 *was = from != NULL ? (const u32 *)GETP(from->lodDistances) : NULL;
+    u32 num = 0, i, v;                          /* its corners: as many as its triangles name */
+    Geometry *top, *lod;
+    PTR32(void) *vb;
+    f32 (*pos)[4], (*nrm)[4] = NULL;
+    f32 lo[3], hi[3], away = 0.0f, across = 0.0f;
+    int k;
+
+    if (was == NULL || was[0] == 0 || (from->portLayout != PORT_LAYOUT_INDEXED && from->portLayout != PORT_LAYOUT_INDEXED_NOCULL)) {
+        return NULL;
+    }
+    for (i = 0; i < from->numGroups; i++) {
+        const GeometryGroup *grp = &GETP(from->groups)[i];
+        const u16 *list = GETP(grp->displayList);
+
+        for (v = 0; list != NULL && grp->dlSize <= 0x20000 && v < grp->dlSize * 3; v++) {
+            num = SDL_max(num, (u32)(list[v] & 0x7FFF) + 1);
+        }
+    }
+    if (num == 0) {
+        return NULL;
+    }
+    top = SDL_aligned_alloc(16, HEAD);
+    lod = SDL_aligned_alloc(16, HEAD);
+    vb = SDL_aligned_alloc(16, 32);
+    pos = SDL_aligned_alloc(16, (size_t)num * sizeof(*pos));
+    nrm = was[3] != 0 ? SDL_aligned_alloc(16, (size_t)num * sizeof(*nrm)) : NULL;
+    if (top == NULL || lod == NULL || vb == NULL || pos == NULL || (was[3] != 0 && nrm == NULL)) {
+        SDL_aligned_free(top);
+        SDL_aligned_free(lod);
+        SDL_aligned_free(vb);
+        SDL_aligned_free(pos);
+        SDL_aligned_free(nrm);
+        return NULL;
+    }
+    SDL_memset(top, 0, HEAD);
+    SDL_memset(lod, 0, HEAD);
+    SDL_memcpy(top, g, sizeof(*top));
+    SDL_memcpy(lod, from, sizeof(*lod));
+    SDL_memset(vb, 0, 32);
+    SDL_memcpy(vb, was, 16);
+    Empty(lo, hi);
+    for (i = 0; i < num; i++) {
+        const f32 *p = ((const f32 (*)[4])PTR(was[0]))[i];
+
+        for (k = 0; k < 3; k++) {
+            pos[i][k] = p[k] * scale[k] + shift[k];
+        }
+        pos[i][3] = p[3];
+        Grow(lo, hi, pos[i]);
+        away = SDL_max(away, SDL_sqrtf(pos[i][0] * pos[i][0] + pos[i][1] * pos[i][1] + pos[i][2] * pos[i][2]));
+        if (nrm != NULL) {
+            const f32 *q = ((const f32 (*)[4])PTR(was[3]))[i];
+            f32 n[3] = { q[0] / scale[0], q[1] / scale[1], q[2] / scale[2] }, len = SDL_sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+
+            for (k = 0; k < 3; k++) {
+                nrm[i][k] = len > 1e-9f ? n[k] / len : q[k];
+            }
+            nrm[i][3] = q[3];
+        }
+    }
+    SETP(vb[0], (void *)pos);
+    if (nrm != NULL) {
+        SETP(vb[3], (void *)nrm);
+    }
+    *(u32 *)&lod->skipDraw = num;               /* (a level has its corners' count there) */
+    SETP(lod->lodDistances, (f32 *)vb);
+    top->numGroups = 1;
+    SETP(top->groups, (GeometryGroup *)lod);
+    SETP(top->lodDistances, (f32 *)s_always);
+    for (k = 0; k < 3; k++) {
+        top->bboxMin[k] = lo[k];
+        top->bboxMax[k] = hi[k];
+        top->center[k] = (lo[k] + hi[k]) * 0.5f;
+        across += (hi[k] - lo[k]) * (hi[k] - lo[k]) * 0.25f;
+    }
+    top->bboxMin[3] = away;
+    top->bboxMax[3] = SDL_sqrtf(across);
+    return top;
+}
+
+static void DropSized(CarModel *c) {
+    int i;
+
+    for (i = 0; i < c->numSized; i++) {
+        Geometry *lod = (Geometry *)GETP(c->sized[i]->groups);
+        u32 *vb = (u32 *)GETP(lod->lodDistances);
+
+        GX_MeshInvalidate(PTR(vb[0]), *(const u32 *)&lod->skipDraw * 16);
+        SDL_aligned_free(PTR(vb[0]));
+        SDL_aligned_free(PTR(vb[3]));
+        SDL_aligned_free(vb);
+        SDL_aligned_free(lod);
+        SDL_aligned_free(c->sized[i]);
+    }
+    c->numSized = 0;
+}
+
+/* The wheels of the car it is made from: found again each time its pack is loaded, which is where they are. */
+static void PutTheirs(CarModel *c, const MotionAnim *model) {
+    int i, t;
+
+    DropSized(c);
+    c->numRigid = c->numOwn;
+    for (t = 0; t < c->numTheirs; t++) {
+        f32 scale[3] = { 1.0f, 1.0f, 1.0f }, shift[3] = { 0.0f, 0.0f, 0.0f };
+        PortCarWheel size;
+
+        SDL_zero(size);
+        MeasureWheel(model, (u32)c->theirs[t].bone, &size);
+        if (c->theirs[t].radius > 0.05f && size.first >= 0 && size.radius > 0.05f && size.x[1] - size.x[0] > 0.05f) {
+            scale[0] = c->theirs[t].wide / (size.x[1] - size.x[0]);
+            scale[1] = scale[2] = c->theirs[t].radius / size.radius;
+            shift[0] = -(size.x[0] + size.x[1]) * 0.5f * scale[0];
+        }
+        for (i = 0; i < (int)model->numRigid && c->numRigid < SDL_arraysize(c->rigid); i++) {
+            const MotionPart *p = &GETP(model->rigid)[i];
+            Geometry *g = NULL;
+
+            if (p->mtxIndex != c->theirs[t].bone) {
+                continue;
+            }
+            if (c->theirs[t].radius > 0.05f && c->numSized < (int)SDL_arraysize(c->sized)) {
+                g = Sized(GETP(p->geom), scale, shift);
+                if (g != NULL) {
+                    c->sized[c->numSized++] = g;
+                } else {
+                    Port_Log("cars: a wheel of the car %s is made from can't be fitted to it", c->path);
+                }
+            }
+            c->rigid[c->numRigid] = *p;
+            if (g != NULL) {
+                SETP(c->rigid[c->numRigid].geom, g);
+            }
+            c->numRigid++;
+        }
+    }
+}
+
+/* Its pictures, or a skin's in their place, on what is drawn with them. */
+static void Pictures(CarModel *c) {
+    int i, k;
+
+    for (i = 0; i < c->numImages; i++) {
+        Picture *p = &c->image[i];
+        u8 *at = (u8 *)p;
+
+        for (k = 0; k < 2; k++, p = &c->dress[i], at = (u8 *)p) {
+            if (p->id < 0 && p->data != 0) {
+                p->id = Gfx_LoadTexture_RAM(&at);
+            }
+        }
+    }
+    for (i = 0; i < c->numUses; i++) {
+        const Picture *p = (k = c->use[i].image) >= 0 ? (c->dress[k].id >= 0 ? &c->dress[k] : &c->image[k]) : NULL;
+
+        c->use[i].group->texture = p != NULL && p->id >= 0 ? (u16)p->id : 0xFFFF;
+    }
 }
 
 void Port_CarModelPackLoaded(DataPack *pack, unsigned number, const char *path, const struct JsonNode *entry) {
@@ -1459,8 +2161,7 @@ void Port_CarModelPackLoaded(DataPack *pack, unsigned number, const char *path, 
     CarACollider *coll;
     u32 i;
 
-    (void)entry;
-    if (skel == NULL || skel->numBones == 0 || skel->numBones > MAX_BONES || (c = Read(path)) == NULL || c->why[0]) {
+    if (skel == NULL || skel->numBones == 0 || skel->numBones > MAX_BONES || (c = Read(path, number, Json_Get(entry, "setup"))) == NULL || c->why[0]) {
         return;
     }
     if (!c->built) {
@@ -1471,20 +2172,12 @@ void Port_CarModelPackLoaded(DataPack *pack, unsigned number, const char *path, 
         }
         Port_Log("cars: %s is car %u: %d triangles, %d pictures, %u pieces that break, %.1f long", path, number, c->triangles, c->numImages,
                  (unsigned)c->parts.count / 2, (double)(c->to[1][2] - c->to[0][2]));
-        Shut(c);
-    }
-    for (i = 0; i < (u32)c->numImages; i++) {
-        u8 *at = (u8 *)&c->image[i];
-
-        if (c->image[i].id < 0 && c->image[i].data != 0) {
-            c->image[i].id = Gfx_LoadTexture_RAM(&at);
+        if (!c->keep) {
+            Shut(c);
         }
     }
-    for (i = 0; i < (u32)c->numUses; i++) {
-        int k = c->use[i].image;
-
-        c->use[i].group->texture = k >= 0 && c->image[k].id >= 0 ? (u16)c->image[k].id : 0xFFFF;
-    }
+    Pictures(c);
+    PutTheirs(c, model);
     SETP(model->rigid, c->rigid);
     model->numRigid = c->numRigid;
     model->numGeoms = 0;
@@ -1511,7 +2204,9 @@ void Port_CarModelPackLoaded(DataPack *pack, unsigned number, const char *path, 
     }
     Hang(c, ci);
     SETP(ci->reflectionGeom, c->shadow);
-    if (c->shadow != NULL) {
+    if (c->keep) {
+        SETP(ci->reflectionGeom, NULL);         /* (made for good: not at each change) */
+    } else if (c->shadow != NULL) {
         Port_ProtoCarShadow(pack, ci);
     }
     c->pack = pack;
@@ -1529,10 +2224,16 @@ void Port_CarModelPackReleased(const DataPack *pack) {
         }
         c->pack = NULL;
         c->info = NULL;
+        DropSized(c);
         for (i = 0; i < c->numImages; i++) {
-            if (c->image[i].id >= 0) {
-                Gfx_UnLoadTexture((u16)c->image[i].id);
-                c->image[i].id = -1;
+            Picture *p[2] = { &c->image[i], &c->dress[i] };
+            int j;
+
+            for (j = 0; j < 2; j++) {
+                if (p[j]->id >= 0) {
+                    Gfx_UnLoadTexture((u16)p[j]->id);
+                    p[j]->id = -1;
+                }
             }
         }
     }
@@ -1581,14 +2282,177 @@ int Port_CarModelIs(const void *info) {
     return Of(info) != NULL;
 }
 
-int Port_CarModelLamps(const void *info, float front[2][3], float back[2][3]) {
+int Port_CarModelLamps(const void *info, int back, float at[2][3]) {
     const CarModel *c = Of(info);
 
-    if (c == NULL || c->numLamps[0] == 0 || c->numLamps[1] == 0) {
+    if (c == NULL || c->numLamps[back] == 0) {
         return 0;
     }
-    SDL_memcpy(front, c->lamps[0], sizeof(c->lamps[0]));
-    SDL_memcpy(back, c->lamps[1], sizeof(c->lamps[1]));
+    SDL_memcpy(at, c->lamps[back], sizeof(c->lamps[back]));
+    return c->numLamps[back];
+}
+
+f32 Port_CarModelSize(const SlaveTrigger *trigger) {
+    int i;
+
+    for (i = 0; i < s_num; i++) {
+        const CarModel *c = s_car[i];
+
+        if (trigger >= c->turbo && trigger < c->turbo + MAX_TURBO) {
+            return c->turboSize[trigger - c->turbo];
+        }
+    }
+    return 0.0f;
+}
+
+/* ---- while one is worked on (HWVX Editor: src/port/viewer_car.c) -------------------------------------- */
+
+void Port_CarModelDress(const DataPack *pack, const char *dir) {
+    CarModel *c = (CarModel *)In(pack);
+    int i;
+
+    for (i = 0; c != NULL && i < c->numOfFile; i++) {
+        char *path = NULL;
+        size_t size = 0;
+        void *data = NULL;
+
+        DropPicture(&c->dress[i]);
+        if (dir != NULL && dir[0] != 0 && SDL_asprintf(&path, "%s/%d.png", dir, i) >= 0) {
+            data = SDL_LoadFile(path, &size);
+        }
+        if (data != NULL && ReadInto(&c->dress[i], data, size) != NULL) {
+            DropPicture(&c->dress[i]);
+        }
+        SDL_free(data);
+        SDL_free(path);
+    }
+    if (c != NULL) {
+        Pictures(c);
+    }
+}
+
+const char *Port_CarModelWhy(const char *path) {
+    int i;
+
+    for (i = 0; i < s_num; i++) {
+        if (s_car[i]->keep && SDL_strcmp(s_car[i]->path, path) == 0) {
+            return s_car[i]->why[0] ? s_car[i]->why : NULL;
+        }
+    }
+    return "there is no such file";
+}
+
+static void WritePlace(JsonWriter *w, const char *key, const CarModel *c, const f32 *at) {
+    int k;
+
+    Jw_BeginArray(w, key, 1);
+    for (k = 0; k < 3; k++) {
+        Jw_Float(w, NULL, at[k] - c->shift[k]);
+    }
+    Jw_EndArray(w);
+}
+
+int Port_CarModelReport(const CarAInfo *ci, const Matrix4 *bones, const f32 *topper, JsonWriter *w) {
+    static const char *const ends[2] = { "headlights", "taillights" }, *const sides[2] = { "rear", "front" };
+    static const f32 none[3] = { 0.0f, 0.0f, 0.0f };
+    const CarModel *c = Of(ci);
+    const CarASlaveSet *turbo = ci != NULL && ci->numSlaves > 1 ? &GETP(ci->slaves)[1] : NULL;
+    f32 lamps[2][2][3], seen[MAX_EXHAUSTS][3], size[MAX_EXHAUSTS], wide = 0.0f;
+    int i, k, n, num[2] = { 0, 0 };
+    u32 j;
+
+    if (c == NULL) {
+        return 0;
+    }
+    Jw_BeginArray(w, "shift", 1);
+    for (k = 0; k < 3; k++) {
+        Jw_Float(w, NULL, c->shift[k]);
+    }
+    Jw_EndArray(w);
+    Jw_Float(w, "scale", c->scale);
+    Jw_Int(w, "triangles", c->triangles);
+    WritePlace(w, "lo", c, c->to[0]);
+    WritePlace(w, "hi", c, c->to[1]);
+    Port_LightsPlaces(ci, lamps, num);
+    for (i = 0; i < 2; i++) {
+        Jw_BeginArray(w, ends[i], 0);
+        for (k = 0; k < num[i]; k++) {
+            WritePlace(w, NULL, c, lamps[i][k]);
+        }
+        Jw_EndArray(w);
+    }
+    for (i = 0; i < 2; i++) {       /* the exhausts, the trails: as they are set off now */
+        Jw_BeginArray(w, i == 0 ? "exhausts" : "trails", 0);
+        for (j = 0, n = 0; turbo != NULL && j < turbo->count && n < (i == 0 ? MAX_EXHAUSTS : MAX_TRAILS); j++) {
+            const SlaveTrigger *t = &GETP(turbo->list.triggers)[j];
+            f32 at[3];
+
+            SDL_memcpy(at, &t->pos.x, sizeof(at));
+            if (t->id != 0 && bones != NULL && i == 1) {
+                Through(&bones[t->id].v[0].x, &t->pos.x, 1.0f, at);
+            } else if (t->id != 0 || SDL_memcmp(at, none, sizeof(none)) == 0) {
+                continue;
+            }
+            if (i == 0 ? t->type != TRIGGER_FLAME && t->type != TRIGGER_GLOW && t->type != TRIGGER_SPARKS : t->type != TRIGGER_RIBBON) {
+                continue;
+            }
+            for (k = 0; k < n && SDL_memcmp(seen[k], at, sizeof(seen[k])) != 0; k++) {
+            }
+            if (k == n) {
+                SDL_memcpy(seen[n++], at, sizeof(seen[0]));
+                WritePlace(w, NULL, c, at);
+                size[n - 1] = Port_CarModelSize(t);
+                if (i == 1 && GETP(t->data) != NULL) {
+                    wide = ((const f32 *)GETP(t->data))[12] * 0.72f;      /* TracerDef.length (Tracer.c): half of it; its picture
+                                                                           * is bright on 36 % of its width */
+                }
+            }
+        }
+        Jw_EndArray(w);
+        Jw_BeginArray(w, i == 0 ? "exhaust_sizes" : "trail_sizes", 1);
+        for (k = 0; k < n; k++) {
+            Jw_Float(w, NULL, size[k] > 0.0f ? size[k] : 1.0f);
+        }
+        Jw_EndArray(w);
+    }
+    if (wide > 0.0f) {
+        Jw_Float(w, "trail_width", wide);        /* (what is seen of it at the car, of one that is 1 large) */
+    }
+    WritePlace(w, "gadget", c, c->gadget);
+    if (c->hasTopper || topper != NULL) {
+        WritePlace(w, "topper", c, c->hasTopper ? c->topper : topper);
+    }
+    Jw_BeginObject(w, "wheels", 0);
+    for (i = 0; i < 2; i++) {
+        if (c->wheelSize[i][0] > 0.0f) {
+            Jw_BeginObject(w, sides[i], 1);
+            Jw_BeginArray(w, "at", 1);
+            for (k = 0; k < 3; k++) {
+                Jw_Float(w, NULL, c->wheelAt[i][k]);
+            }
+            Jw_EndArray(w);
+            Jw_Float(w, "radius", c->wheelSize[i][0]);
+            Jw_Float(w, "width", c->wheelSize[i][1]);
+            Jw_EndObject(w);
+        }
+    }
+    Jw_EndObject(w);
+    Jw_BeginArray(w, "materials", 0);
+    for (i = 0; i < c->numMaterials; i++) {
+        const Material *m = &c->material[i];
+        char hex[12];
+
+        Jw_BeginObject(w, NULL, 1);
+        Jw_String(w, "name", m->name);
+        Jw_String(w, "look", s_looks[m->look]);
+        SDL_snprintf(hex, sizeof(hex), "%02X%02X%02X%02X", m->color.r, m->color.g, m->color.b, m->color.a);
+        Jw_String(w, "shine", hex);
+        SDL_snprintf(hex, sizeof(hex), "%02X%02X%02X", m->rgb[0], m->rgb[1], m->rgb[2]);
+        Jw_String(w, "color", hex);
+        Jw_Int(w, "picture", m->image >= 0 && m->image < c->numOfFile ? m->image : -1);
+        Jw_EndObject(w);
+    }
+    Jw_EndArray(w);
     return 1;
 }
 
@@ -1821,7 +2685,7 @@ int Port_CarWheels(const CarAInfo *ci, PortCarWheel *out, int max) {
     static AnimNode pose[MAX_BONES] __attribute__((aligned(16)));
     const MotionAnim *model = ci != NULL && GETP(ci->modelRef) != NULL ? GETP(GETP(ci->modelRef)->data) : NULL;
     const CreatureSkeleton *skel = model != NULL ? GETP(model->skeleton) : NULL;
-    int n = 0, i, w;
+    int n = 0, w;
 
     if (skel == NULL || skel->numBones == 0 || skel->numBones > MAX_BONES) {
         return 0;
@@ -1834,52 +2698,12 @@ int Port_CarWheels(const CarAInfo *ci, PortCarWheel *out, int max) {
     for (w = 0; w < (int)ci->numWheels && n < max; w++) {
         u32 bone = GETP(ci->wheels)[w].bone;
         PortCarWheel *o = &out[n];
-        int pass;
 
         if (bone >= skel->numBones) {
             continue;
         }
-        o->first = -1;
-        o->bone = (int)bone;
-        o->radius = 0.0f;
-        o->x[0] = 1e9f;
-        o->x[1] = -1e9f;
         o->left = bones[bone * 16 + 12] >= 0.0f;
-        /* the tyre is what is furthest out: how wide it is, without an axle or a brake that goes with it */
-        for (pass = 0; pass < 2; pass++) {
-            for (i = 0; i < (int)model->numRigid; i++) {
-                const MotionPart *p = &GETP(model->rigid)[i];
-                const Geometry *g = p->mtxIndex == bone ? GETP(p->geom) : NULL;
-                const Geometry *lod = g != NULL && g->numGroups != 0 ? (const Geometry *)GETP(g->groups) : NULL;
-                const u32 *arrays = lod != NULL ? (const u32 *)GETP(lod->lodDistances) : NULL;
-                u32 k, v;
-
-                if (arrays == NULL || arrays[0] == 0 || (lod->portLayout != PORT_LAYOUT_INDEXED && lod->portLayout != PORT_LAYOUT_INDEXED_NOCULL)) {
-                    continue;
-                }
-                o->first = o->first < 0 ? i : o->first;
-                for (k = 0; k < lod->numGroups; k++) {
-                    const GeometryGroup *grp = &GETP(lod->groups)[k];
-                    const u16 *list = GETP(grp->displayList);
-                    const f32 (*pos)[4] = PTR(arrays[0]);
-
-                    if (list == NULL || (grp->flags & 0x4000) || grp->dlSize > 0x20000 || (list[0] & 0x8000)) {
-                        continue;
-                    }
-                    for (v = 0; v < grp->dlSize * 3; v++) {
-                        const f32 *q = pos[list[v]];
-                        f32 r = SDL_sqrtf(q[1] * q[1] + q[2] * q[2]);
-
-                        if (pass == 0) {
-                            o->radius = SDL_max(o->radius, r);
-                        } else if (r > o->radius * 0.8f) {
-                            o->x[0] = SDL_min(o->x[0], q[0]);
-                            o->x[1] = SDL_max(o->x[1], q[0]);
-                        }
-                    }
-                }
-            }
-        }
+        MeasureWheel(model, bone, o);
         if (o->first >= 0 && o->radius > 0.05f && o->x[1] - o->x[0] > 0.05f) {
             n++;
         }

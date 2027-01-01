@@ -4,14 +4,14 @@
  * game that can do something new with it, and tools/browser/src/versions.rs has the same number (a test there reads this
  * file). Each side leaves a note in the preferences folder for the other to find:
  *
- *   edited-with.json   the editor: {"editor": "0.4.0", "edition": 28}
- *   played-with.json   the game:   {"game": "0.5-tix28", "edition": 28, "program": "C:\\...\\hwvx.exe", "told": "0.5.0"}
+ *   edited-with.json   the editor: {"editor": "0.4.0", "edition": 32}
+ *   played-with.json   the game:   {"game": "0.5-tix32", "edition": 32, "program": "C:\\...\\hwvx.exe", "told": "0.5.0"}
  *
  * A level, a gadget or a mod can say as well which edition it needs ("needs"). */
 #ifndef PORT_VERSIONS_H
 #define PORT_VERSIONS_H
 
-#define PORT_EDITION 28
+#define PORT_EDITION 34
 
 const char *Port_VersionName(void);
 /* What is the matter, in a line or two for the player; NULL: nothing. */

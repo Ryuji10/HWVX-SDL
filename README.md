@@ -271,7 +271,9 @@ with Include > Custom Properties), can be of any size (8 to 40 units long is kep
 triangles. What an object is, its name says:
 
 - `Wheel front left`, `Wheel front right`, `Wheel rear left`, `Wheel rear right`: each turns about
-  its own middle; without any the car keeps the other's wheels.
+  its own middle; without any the car keeps the other's wheels. `Wheel front left stand-in` (and so on)
+  is a place only: the wheel of the car it is made from, from the player's own copy, is drawn there as
+  large and as wide as the stand-in is.
 - `Front left` with `Front left damaged` (and right, and rear): a corner, whole and broken. A corner
   without a damaged one stays part of the body.
 - `Headlight`, `Taillight`, `Exhaust`, `Gadget`: empties where the lamps shine, the nitro's flames
@@ -279,10 +281,24 @@ triangles. What an object is, its name says:
 - Anything else is the body.
 
 So do the materials' names: `Paint` has the shine over its picture, `Glass` or `Window` is darker
-and more of a mirror, `Chrome` is all shine, anything else its picture alone (or its base colour).
-A custom property `shine` (`59595928`: colour and how much) sets paint's and glass's. The wheels'
+and more of a mirror, `Chrome` is all shine, `Metal` is chrome with its picture on it, anything else
+its picture alone (or its base colour). A custom property `shine` (`59595928`: colour and how much)
+sets paint's and glass's, and metal's (how bright, and how dark where it mirrors nothing). The wheels'
 places, the shadow, what the car is hit on and the lamps follow the model; the distance between its
-wheels does not change how it drives. `"skins": "FOLDER"` beside it has the car's skins, each a
+wheels does not change how it drives; `"patch"` does (`CarAInfo/0`: `maxRpm`, its top speed;
+`CarAInfo/0/wheels/0` to `/3`: `friction`, its grip; `CarAInfo/0/collider`: `maxHealth`, its armor;
+`CarAInfo/0/hud`: `stats`, the bars the vehicle select shows for speed, armor, grip and stunt).
+`"setup"` beside it has the last word on where things are and what it is made of, without another
+export: HWVX Editor's Mods page writes it, by dragging markers over the car in its 3D view.
+`headlights` and `taillights` (up to two, the left side's), `exhausts` (up to eight), `trails` (where
+the nitro's ribbons start, up to four), `gadget` and `topper` are places, `[left, up, forward]` in the
+model's own space as large as it is drawn, `[]` for none; `wheels` has `front` and `rear` with `move`,
+`size` and `wide`; `materials`, by their names, a `look` (`paint`, `glass`, `chrome`, `metal`, `glow`,
+`plain`), a `shine` and a `color`. An exhaust's and a trail's place can have a fourth number, 0.2 to 5:
+how large its flame and sparks are, or how wide its ribbon is (1, or left out, as it comes; edition 34).
+What it doesn't say is as the model has it. Each exhaust has one
+flame, glow and burst of sparks, however many pipes the car it is made from has.
+`"skins": "FOLDER"` beside it has the car's skins, each a
 folder with a PNG for each picture of the model's in their order (`0.png`) and an `icon.png` for the
 vehicle select. A file that can't be read leaves the other car's model, and the log says why.
 
@@ -318,7 +334,9 @@ they do (straight, homing, thrown, bouncing, dropped behind, going off near a ca
 they look and sound. The model is stiff parts; clips named `equip`, `fire` and `stow` move them, and
 without any the gadget grows out of the roof and kicks, objects named `Spin...` turn while it fires,
 `Slide...` jump back, and an empty named `Muzzle` is where shots leave from. `assets/gadgets` has six
-(`tools/gadgets`, `tools/blender/gadgets.py`), built into the program. Online play has none of them.
+(`tools/gadgets`), built into the program. Their sounds are mixed from the samples of the game's own
+gadgets, out of the player's copy (`assets/gadgets/fx/mixes.jsonc`, `src/game/Port_GadgetSounds.c`).
+Online play has none of them.
 
 Versions (`src/port/versions.h`, `tools/browser/src/versions.rs`): the game and the editor count what
 the game understands of what the editor writes, the edition. The editor hears it from the game it
@@ -367,7 +385,9 @@ motor, which spools up behind the pedal, runs on through the gear changes and is
 turbo. Where a car is heard, how loud and at what
 shift in pitch as it goes past stays the game's. Engine sounds on the launcher's Settings >
 Audio page (`enginesounds=new|original` in `graphics.cfg`, `HWVX_ENGINESOUNDS=1` or `=0` for
-one run) goes back to the game's loops, which a mod's own cars always have.
+one run) goes back to the game's loops. A mod's own car has those of the car it is made from, or,
+with `"engine"` in its entry, a motor: `"engine": "Muscle Tone"` that of a car of the game's, or a
+file or folder of the mod's, an `.ogg` as `tools/engines` makes them or recordings as below.
 
 Your own recordings: a folder `engines/<Car>/` in the save folder (or in `extras/` where the
 program is) replaces that car's, with files named `idle 900.wav`, `on 3000.wav`, `off

@@ -278,6 +278,9 @@ impl Browser {
         let (can_undo, can_redo) = proj
             .map(|p| (!p.undo.is_empty(), !p.redo.is_empty()))
             .unwrap_or((false, false));
+        // (on the Mods page they are the mod's)
+        let mods = self.content.tab;
+        let (can_undo, can_redo) = if mods { (self.bench.history.can(false), self.bench.history.can(true)) } else { (can_undo, can_redo) };
         let can_delete = has_level
             && matches!(
                 self.level.edit.sel,
@@ -364,7 +367,7 @@ impl Browser {
                     )
                     .clicked()
                 {
-                    self.edit_undo(false);
+                    if mods { self.content_undo(false) } else { self.edit_undo(false) }
                 }
                 if ui
                     .add_enabled(
@@ -378,7 +381,7 @@ impl Browser {
                     )
                     .clicked()
                 {
-                    self.edit_undo(true);
+                    if mods { self.content_undo(true) } else { self.edit_undo(true) }
                 }
                 ui.separator();
                 if ui

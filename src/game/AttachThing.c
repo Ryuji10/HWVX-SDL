@@ -24,6 +24,7 @@ s32 AttachThing_Init(struct AttachThing *attach, struct AttachParams *data)
 
     Thing_Init(thing, (s32)HND(data));
     attach->look = Port_NitroFlame();   /* port */
+    attach->size = Port_NitroSize();
     thing->player.h = data->player.h;
     thing->pos = data->pos;
     SETP(attach->info, GETP(data->info));
@@ -127,7 +128,7 @@ void AttachThing_DrawCorona(struct AttachThing *attach) {
             /* port: GC passes ints and floats in separate registers, so the decomp's
              * (scaleX, scaleY, blend) order reaches (flag, a, b) as (blend, scaleX, scaleY) */
             Gfx_AddCorona(&screen, Port_NitroTexture(attach->look, 0, (u16)GETP(attach->info)->visual), &color, GETP(attach->info)->blend,
-                          attach->scale.v.x, attach->scale2.v.x);
+                          attach->scale.v.x * attach->size, attach->scale2.v.x * attach->size);
         }
     }
 }
@@ -147,7 +148,7 @@ void AttachThing_Draw(struct AttachThing *attach) {
             sprite->color = attach->color.color;
             Port_NitroColor(attach->look, 0, &sprite->color);   /* port */
             sprite->rot = attach->scale2.v.x;
-            sprite->size = attach->scale.v.x;
+            sprite->size = attach->scale.v.x * attach->size;
             sprite->x = attach->base.pos.x;
             sprite->y = attach->base.pos.y;
             sprite->z = attach->base.pos.z;
@@ -164,6 +165,7 @@ void AttachGeometry_Draw(struct AttachThing *attach) {
     AttachInfo *info;
     void *geom;
     GXColor color;
+    Vector4 scale __attribute__((aligned(16)));
     u32 skin = Port_NitroShape(attach->look);   /* port */
 
     info = GETP(attach->info);
@@ -174,8 +176,12 @@ void AttachGeometry_Draw(struct AttachThing *attach) {
         Gfx_SetBaseColor(&color);
         Gfx_EnableState(0x10);
     }
-    attach->scale.v.w = 1.0f;
-    Gfx_DrawGeometry_QuaternionScalePos(HND(geom), HND(&attach->base.quat), HND(&attach->scale.v), HND(&attach->base.pos));
+    scale = attach->scale.v;
+    scale.x *= attach->size;                    /* port */
+    scale.y *= attach->size;
+    scale.z *= attach->size;
+    scale.w = 1.0f;
+    Gfx_DrawGeometry_QuaternionScalePos(HND(geom), HND(&attach->base.quat), HND(&scale), HND(&attach->base.pos));
     Gfx_DisableState(0x10);
     g_gxSkin = skin;
 }

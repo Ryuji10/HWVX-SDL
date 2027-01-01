@@ -259,8 +259,14 @@ void EnvMap(Geometry *geometry, u32 group, void *matrix, s32 mode);
 void Gfx_DrawGeometryLOD_Immediate(Geometry *geometry, f32 (*matrix)[4]);
 void Render_Geometry(Geometry *geom, f32 *m);
 
+static void MetalOver(Geometry *geometry, GeometryGroup *grp);
+
 static inline void RenderOpaqueGroup(Geometry *geometry, u32 group, void *matrix) {
     Render_DrawOpaqueGroup(geometry, group, matrix);
+    if (memcmp(GETP(geometry->groups)[group].pad08, PORT_METAL, 4) == 0) {      /* port: a car's metal with a picture (Port_CarModel.c) */
+        MetalOver(geometry, &GETP(geometry->groups)[group]);
+        return;
+    }
     if ((GETP(geometry->groups)[group].flags & 0x10) && g_CurrentViews == 1) {
         EnvMap(geometry, group, matrix, 2);
     }
@@ -752,6 +758,50 @@ void EnvMap(Geometry *geometry, u32 group, void *matrix, s32 mode) {
     if (!opaque) {
         Render_StateAlphaBlendEnable(0);
     }
+}
+
+/* port: metal that has a picture. What was just drawn, lit, times what chrome shows there, from the group's alpha
+ * (where the surroundings are dark) to its colour (where they are bright), times two. */
+static void MetalOver(Geometry *geometry, GeometryGroup *grp) {
+    GXColor bright = grp->color, dark;
+    f32 mtx[3][4], shine = 1.0f;
+    int r;
+
+    if (g_state.flags & (0x10 | 0x40000)) {
+        return;
+    }
+    if (!Port_ReflectLive(m_curEnvmapState) && Port_DaylightOn()) {
+        shine = 0.5f + 0.5f * Port_DaylightShine();
+    }
+    dark.r = (u8)(bright.r * bright.a / 255 * shine);
+    dark.g = (u8)(bright.g * bright.a / 255 * shine);
+    dark.b = (u8)(bright.b * bright.a / 255 * shine);
+    dark.a = 0xFF;
+    bright.r = (u8)(bright.r * shine);
+    bright.g = (u8)(bright.g * shine);
+    bright.b = (u8)(bright.b * shine);
+    bright.a = 0xFF;
+    Render_SetTextureHandle(g_pGDL->envmapStates[m_curEnvmapState].texB);
+    GXSetTevColor(1, dark);
+    GXSetTevColorIn(0, 2, 10, 8, 15);           /* from the one to the other, as bright as the reflection is */
+    Render_StateAlphaBlendEnable(1);
+    GXSetBlendMode(1, 2, 2, 5);                 /* two times what is there times this */
+    MatrixToMtxTranspose(mtx, GetRenderWindow()->worldView);
+    for (r = 0; r < 2; r++) {
+        mtx[r][0] *= 0.5f;
+        mtx[r][1] *= 0.5f;
+        mtx[r][2] *= 0.5f;
+        mtx[r][3] = 0.5f;
+    }
+    GXLoadTexMtxImm(mtx, 30, 1);
+    GXSetTexCoordGen2(0, 1, 1, 30, 0, 125);
+    Render_SetConstColor(&bright);
+    Render_DrawGroupPrims(geometry, grp, GROUP_VTX_ENV);
+    Render_SetConstColor(NULL);
+    GXSetTexCoordGen2(0, 1, 4, 60, 0, 125);
+    GXSetTevOp(0, 0);
+    Render_SetTextureHandle(0xFFFF);            /* (so the next one sets all of its own again) */
+    Render_StateAlphaBlendEnable(0);
 }
 
 void Render_DrawOpaqueGroup(Geometry *geometry, u32 group, void *matrix) {

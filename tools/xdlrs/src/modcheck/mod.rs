@@ -18,6 +18,7 @@ pub mod hash;
 pub mod image;
 pub mod index;
 pub mod manifest;
+pub mod setup;
 pub mod media;
 pub mod structs;
 pub mod zip;
@@ -723,7 +724,7 @@ fn run_check(mod_dir: &Path, index_path: &Path, out: Option<&Path>, opt: &Option
         .or_else(|| crate::repo_root(None))
         .ok_or_else(|| ModError("no schemas/ found".into()))?;
     let index = Index::load(index_path)?;
-    let (man, mut rep, files) = check_mod(mod_dir, &index, opt.strip_unchanged, &root)?;
+    let (man, mut rep, mut files) = check_mod(mod_dir, &index, opt.strip_unchanged, &root)?;
     let partial = index.meta["partial"].as_bool().unwrap_or(false);
     if partial {
         let msg = "the index doesn't cover the whole game (made with --archives or --no-geometry)";
@@ -756,6 +757,10 @@ fn run_check(mod_dir: &Path, index_path: &Path, out: Option<&Path>, opt: &Option
         } else {
             rep.notes.push(msg);
         }
+    }
+    // (an installed mod changed in place and packed again: it gets a new one)
+    if pack {
+        files.remove("check.json");
     }
     if files.contains_key("check.json") {
         rep.refuse("check.json", "is written by pack; a mod's sources don't have one", None);

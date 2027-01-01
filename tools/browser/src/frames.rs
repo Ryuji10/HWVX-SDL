@@ -23,6 +23,8 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<Color32>,
+    /// The camera it was drawn from (None: an older game's).
+    pub view: Option<crate::gizmo::View>,
 }
 
 impl Frame {
@@ -76,6 +78,21 @@ impl FrameReader {
         self.atomic(off).load(Ordering::Acquire)
     }
 
+    /// A slot's camera (viewer_frames.c's FrameCamera: pos, dir, right, up, tan, size).
+    fn camera(&self, slot: usize) -> Option<crate::gizmo::View> {
+        let at = self.u32_at(44) as usize;
+        if at < HEADER_MIN || at + (slot + 1) * 64 > self.u32_at(16) as usize {
+            return None;
+        }
+        let mut v = [0f32; 16];
+        for (i, x) in v.iter_mut().enumerate() {
+            *x = f32::from_bits(self.u32_at(at + slot * 64 + i * 4));
+        }
+        let three = |i: usize| [v[i], v[i + 1], v[i + 2]];
+        let view = crate::gizmo::View { pos: three(0), dir: three(3), right: three(6), up: three(9), tan: [v[12], v[13]], size: [v[14], v[15]] };
+        (v.iter().all(|x| x.is_finite()) && view.tan[0] > 0.0 && view.tan[1] > 0.0 && view.size[0] > 0.0 && view.size[1] > 0.0).then_some(view)
+    }
+
     /// Frames the viewer has published so far.
     pub fn published(&self) -> u32 {
         self.u32_at(28)
@@ -125,6 +142,7 @@ impl FrameReader {
                 }
                 pixels.set_len(n);
             }
+            let view = self.camera(latest);
             fence(Ordering::Acquire);
             if self.u32_at(s) != seq {
                 continue; // rewritten while it was copied: again
@@ -136,7 +154,7 @@ impl FrameReader {
             self.last = slot_pub.max(1);
             // taken: the game may read back the next one
             self.atomic(36).store(published.max(slot_pub), Ordering::Release);
-            return Some(Frame { frame, published: slot_pub, width, height, pixels });
+            return Some(Frame { frame, published: slot_pub, width, height, pixels, view });
         }
         None
     }

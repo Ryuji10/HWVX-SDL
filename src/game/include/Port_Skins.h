@@ -38,6 +38,8 @@ const char *Port_SkinHint(int player, int car);
 void Port_SkinLeave(int player, int car);
 /* The folder name of the car a CarAInfo is ("MS-T Suzuka"), or NULL (a mod's). */
 const char *Port_CarFolderName(const void *info);
+/* The number of the pack a car (its CarAInfo) is in: 0 to 32 the game's, then the betas' and mods'; -1 none. */
+int Port_CarPackOf(const void *info);
 int Port_SkinCount(int car);
 /* Skin `at` of a car, from 1 (Port_ModelExport.c). */
 typedef struct PortSkinFile {

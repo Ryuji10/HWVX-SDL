@@ -208,6 +208,35 @@
     }
   },
   "$defs": {
+    "place": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "number", "minimum": -60, "maximum": 60 },
+      "description": "[left, up, forward]"
+    },
+    "sized": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 4,
+      "items": false,
+      "prefixItems": [
+        { "type": "number", "minimum": -60, "maximum": 60 },
+        { "type": "number", "minimum": -60, "maximum": 60 },
+        { "type": "number", "minimum": -60, "maximum": 60 },
+        { "type": "number", "minimum": 0.2, "maximum": 5 }
+      ],
+      "description": "[left, up, forward], and maybe how large a flame or how wide a ribbon: 1, or left out, as it comes."
+    },
+    "wheels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "move": { "$ref": "#/$defs/place", "description": "[out, up, forward], from where the model has them." },
+        "size": { "type": "number", "minimum": 0.2, "maximum": 5, "description": "1: as large as the model has them." },
+        "wide": { "type": "number", "minimum": 0.2, "maximum": 5 }
+      }
+    },
     "uid": {
       "type": "string",
       "pattern": "^uid://[0-9a-z]{1,13}$"
@@ -243,6 +272,44 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9_][A-Za-z0-9_ ./-]*$",
           "description": "A car with a model of its own: a folder of the mod's with its skins, each a folder of PNG files named after the model's pictures in their order (0.png, 1.png) with an icon.png for the vehicle select, or a color skin (.json), as in the player's skins folder (src/game/Port_Skins.c)."
+        },
+        "engine": {
+         "type": "string",
+         "description": "A car: its motor's sound: a folder of the mod's with recordings (idle 900.wav, on 3000.wav, off 3000.wav), an .ogg of the mod's made with tools/engines, or the name of a car of the game's, whose motor it has (src/port/enginesnd.c). Without it, the sounds of the car it is made from."
+        },
+        "setup": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A car with a model of its own: where things are on it and what it is made of, whatever the model says (HWVX Editor's Mods page writes it; src/game/Port_CarModel.c). What isn't here is as the model has it. Places are in the model's own space, as large as the game draws it (a car is about 19 long).",
+          "properties": {
+            "headlights": { "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/place" }, "description": "The left side's; the right side mirrors them. []: none." },
+            "taillights": { "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/place" }, "description": "The left side's; the right side mirrors them. []: none." },
+            "exhausts": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/sized" }, "description": "Where the nitro's flames come out. []: none." },
+            "trails": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/sized" }, "description": "Where the nitro's ribbons start; without it, at the rear wheels, or at the exhausts of a car made from one of the six that have them there. []: none." },
+            "gadget": { "$ref": "#/$defs/place", "description": "Where a gadget sits." },
+            "topper": { "$ref": "#/$defs/place", "description": "Where a topper sits." },
+            "wheels": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "front": { "$ref": "#/$defs/wheels" },
+                "rear": { "$ref": "#/$defs/wheels" }
+              }
+            },
+            "materials": {
+              "type": "object",
+              "description": "By the materials' names in the model.",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "look": { "enum": ["plain", "paint", "glass", "chrome", "metal", "glow"] },
+                  "shine": { "type": "string", "pattern": "^[0-9A-Fa-f]{8}$", "description": "The reflection's colour, then how much of it; of metal, how light it is where nothing bright is reflected." },
+                  "color": { "type": "string", "pattern": "^[0-9A-Fa-f]{6}$", "description": "RRGGBB, of chrome and of a material without a picture." }
+                }
+              }
+            }
+          }
         },
         "patch": {
           "description": "Merge patches on objects of the entry's own pack: CarAInfo/0/engine.",

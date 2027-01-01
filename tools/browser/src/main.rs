@@ -49,6 +49,7 @@
 
 mod content_music_ui;
 mod content_ui;
+mod workshop_ui;
 mod content_retail_ui;
 mod content_sounds_ui;
 mod content_tracks_ui;
@@ -415,6 +416,10 @@ enum Pending {
     EditPick,
     EditMove,
     SpawnBox(std::path::PathBuf),
+    /// the Mods page's car (workshop_ui.rs): it as it is now, what there is to try on it, a place on it
+    Workshop,
+    WorkshopThings,
+    WorkshopHit,
     StartCheck(Vec<String>),
     StartSeat,
     ItemQuad(String),
@@ -460,6 +465,8 @@ struct Preview {
     events: Vec<Value>,      // input to send with this UI frame
     stats: Value,            // the viewer's "frames" from status
     stats_t: Instant,
+    /// the camera the frame shown was drawn from
+    view: Option<hwvx_browser::gizmo::View>,
 }
 
 impl Preview {
@@ -511,6 +518,7 @@ impl Preview {
             events: Vec::new(),
             stats: Value::Null,
             stats_t: now,
+            view: None,
         }
     }
 
@@ -621,6 +629,8 @@ struct Browser {
     extract: Option<extract_ui::ExtractState>,
     about: bool,
     content: content_ui::ContentState,
+    /// the Mods page's car in the 3D view (src/workshop_ui.rs)
+    bench: workshop_ui::Bench,
     /// the Media tab: movies (src/movie_ui.rs) and the Audio browser (src/audio_ui.rs)
     movies: movie_ui::MovieState,
     audio: audio_ui::AudioState,
@@ -687,6 +697,7 @@ impl Browser {
             extract: None,
             about: false,
             content: Default::default(),
+            bench: Default::default(),
             movies: movie_ui::MovieState { script: args.movie.clone(), ..Default::default() },
             audio: Default::default(),
             perf: Perf::default(),
@@ -809,6 +820,7 @@ impl Browser {
                 self.request("worlds", json!({}), Pending::Worlds);
                 self.request("status", json!({}), Pending::Camera);
                 self.worn_forgotten();
+                self.bench_forgotten();
                 self.viewer_back();
             }
             // the data folder is wrong (moved, or a --data the game refuses): ask again, plainly
@@ -857,6 +869,9 @@ impl Browser {
     }
 
     fn request(&mut self, cmd: &str, args: Value, why: Pending) -> bool {
+        if matches!(cmd, "load" | "world") {
+            self.bench_forgotten(); // (it takes the car's place in the 3D view)
+        }
         let Some(v) = self.viewer.as_mut() else { return false };
         match v.send(cmd, args) {
             Ok(seq) => {
@@ -880,6 +895,8 @@ impl Browser {
                     Pending::EditMove => self.edit_move_reply(None),
                     Pending::MenuShot(_) => self.menu_shot(1, false),
                     Pending::PropSheet => self.sheet_reply(None),
+                    Pending::Workshop => self.bench_forgotten(),
+                    Pending::WorkshopHit => self.bench_hit(None),
                     _ => {}
                 }
             }
@@ -981,6 +998,15 @@ impl Browser {
             if !ok && matches!(why, Pending::LevelApplied) {
                 let e = r.get("error").and_then(Value::as_str).unwrap_or("failed").to_string();
                 self.level_refused(&e);
+                continue;
+            }
+            if let Pending::Workshop = why {
+                let e = r.get("error").and_then(Value::as_str).unwrap_or("failed").to_string();
+                self.bench_reply(if ok { Ok(r) } else { Err(e) });
+                continue;
+            }
+            if let Pending::WorkshopHit = why {
+                self.bench_hit(ok.then_some(r));
                 continue;
             }
             if let Pending::PropSheet = why {
@@ -1139,6 +1165,8 @@ impl Browser {
                     }
                 }
                 Pending::LevelApplied => {}
+                Pending::Workshop | Pending::WorkshopHit => {}
+                Pending::WorkshopThings => self.bench_things(&r),
                 Pending::EditPick => self.edit_pick_reply(r),
                 Pending::SpawnBox(f) => {
                     self.level.edit.spawn_box = r["box"].clone();
@@ -1364,6 +1392,7 @@ impl Browser {
                         None => hwvx_browser::art::car_name(self.mine.car).to_string(),
                     },
                     (_, Some(w)) => self.world_name(w),
+                    (Page::Mods, None) if self.bench_on() => self.bench_title(),
                     _ => self.outline.as_ref().map(|o| o.pack.clone()).unwrap_or_default(),
                 };
                 ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
@@ -1372,7 +1401,7 @@ impl Browser {
                         self.test_drive_button(ui);
                         ui.separator();
                     }
-                    ui.add_enabled_ui(self.viewer.is_some() && self.outline.is_some(), |ui| {
+                    ui.add_enabled_ui(self.viewer.is_some() && (self.outline.is_some() || self.bench_on()), |ui| {
                         if ui.button("📷").on_hover_text("save a picture of the 3D view (Pictures folder)").clicked() {
                             self.take_picture();
                         }
@@ -1387,6 +1416,8 @@ impl Browser {
                             self.detail = None;
                             if world.is_some() {
                                 self.request("goto", json!({"port": 1}), Pending::Camera);
+                            } else if let Some(pack) = self.bench_pack() {
+                                self.request("focus", json!({"pack": pack, "node": null}), Pending::Quiet);
                             } else if let Some(o) = &self.outline {
                                 let pack = o.pack.clone();
                                 self.request("focus", json!({"pack": pack, "node": null}), Pending::Quiet);
@@ -1802,7 +1833,7 @@ impl Browser {
         let area = egui::Rect::from_min_max(full.min, egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 16.0)));
         // (a cutscene is seen in the shape of the game's screen)
         let rect = if self.level_editing() { self.cut_frame(area) } else { area };
-        let id = egui::Id::unique("hwvx-preview");
+        let id = preview_id();
         let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
         let mut fly_events = Vec::new();
         if (resp.has_focus() || resp.hovered()) && !ctx.memory(|m| m.focused().is_some_and(|f| f != id)) {
@@ -1818,6 +1849,7 @@ impl Browser {
         self.preview_rect = rect;
         let gizmo = if editing { self.gizmo() } else { None };
         let axis_dragging = self.level.edit.axis_drag.is_some();
+        let took = self.bench_pointer(ui, &resp, rect);
         let p = &mut self.preview;
         p.events.extend(fly_events);
 
@@ -1831,6 +1863,7 @@ impl Browser {
             }
             p.size = [f.width, f.height];
             p.frame = f.frame;
+            p.view = f.view;
             p.shown += 1;
             p.fps_count += 1;
         }
@@ -1857,7 +1890,9 @@ impl Browser {
         // the picture (stretched while the size settles)
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, if rect == area { egui::Color32::from_rgb(0x30, 0x34, 0x3C) } else { egui::Color32::from_rgb(0x10, 0x12, 0x16) });
-        let nothing = self.outline.is_none() && self.world.status.is_null() && !self.args.viewer_window;
+        let bench = self.bench_on();
+        let p = &mut self.preview;
+        let nothing = self.outline.is_none() && !bench && self.world.status.is_null() && !self.args.viewer_window;
         if let Some(t) = p.texture.as_ref().filter(|_| !nothing) {
             painter.image(t.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
         } else {
@@ -1873,6 +1908,9 @@ impl Browser {
         }
         if !nothing && editing {
             self.cut_overlay(&painter, rect);
+        }
+        if !nothing && bench {
+            self.bench_draw(&painter, rect);
         }
         let p = &mut self.preview;
         if resp.has_focus() {
@@ -1922,7 +1960,9 @@ impl Browser {
             };
             axis_ev = Some(AxisEvent::Hover(hot));
         }
-        if axis_dragging || matches!(axis_ev, Some(AxisEvent::Start(..))) {
+        if took {
+            // a marker on the car has it
+        } else if axis_dragging || matches!(axis_ev, Some(AxisEvent::Start(..))) {
             // the gizmo has the drag: the camera stays
         } else if editing && cmd && resp.dragged_by(egui::PointerButton::Primary) {
             // the level editor: the selection follows the ground under the pointer
@@ -2037,7 +2077,9 @@ impl Browser {
             self.look_at_selected();
         }
         if let Some(pk) = pick {
-            if editing {
+            if bench {
+                // (bench_pointer saw it)
+            } else if editing {
                 self.edit_pick(pk["x"].as_f64().unwrap_or(0.0) as f32, pk["y"].as_f64().unwrap_or(0.0) as f32);
             } else {
                 self.request("pick", pk, Pending::Pick);
@@ -2171,6 +2213,7 @@ impl Browser {
         self.poll_asking();
         self.level_tick(&ctx);
         self.edit_tick(&ctx);
+        self.bench_tick(&ctx);
         self.audio_tick();
         self.mine_tick(&ctx);
         self.drop_tick(&ctx);
@@ -2236,6 +2279,7 @@ impl Browser {
             if self.media.view == View::Scene {
                 let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
                 self.view_tools(ui);
+                self.bench_tools(ui);
                 ui.spacing_mut().item_spacing.y = gap;
                 self.preview_panel(ui);
             } else {
@@ -2244,6 +2288,16 @@ impl Browser {
         });
     }
 
+}
+
+/// The 3D view, as a widget.
+fn preview_id() -> egui::Id {
+    egui::Id::unique("hwvx-preview")
+}
+
+/// Is something being typed into? (Not only focused: the 3D view and a list take the keyboard as well when they are clicked.)
+pub(crate) fn typing(ctx: &egui::Context) -> bool {
+    ctx.text_edit_focused()
 }
 
 fn node_label(n: &Node, full: bool) -> egui::RichText {

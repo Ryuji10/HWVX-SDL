@@ -869,7 +869,8 @@ static const char s_help[] =
     "\r\n"
     "What an object is, its name says:\r\n"
     "- Wheel front left, Wheel front right, Wheel rear left, Wheel rear right. A model without wheels gets\r\n"
-    "  the other car's.\r\n"
+    "  the other car's. One called Wheel front left stand-in only shows where a wheel goes and how large:\r\n"
+    "  the other car's own is put there, at that size.\r\n"
     "- Front left, Front left damaged (and right, and rear): a corner, whole and as it looks once it is\r\n"
     "  broken.\r\n"
     "- Headlight, Taillight, Exhaust, Gadget: empties where the lamps shine, the nitro's flames come out\r\n"
@@ -877,7 +878,8 @@ static const char s_help[] =
     "- Anything else is the body.\r\n"
     "\r\n"
     "What a material is, its name says too: Paint (its picture, with the shine over it), Glass (darker and\r\n"
-    "more of a mirror), Chrome (all shine, in the material's color). Anything else is its picture alone.\r\n"
+    "more of a mirror), Chrome (all shine, in the material's color), Metal (a mirror with a picture, in the\r\n"
+    "picture's colors). Anything else is its picture alone.\r\n"
     "Paint and Glass can have a custom property named shine, such as 59595928: the shine's color and how\r\n"
     "much of it.\r\n";
 

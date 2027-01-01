@@ -5,6 +5,7 @@
 #include "CarA.h"
 #include "World.h"
 #include "ThingManager.h"
+#include "Port_Nitro.h"
 #include "Port_World.h"
 #include "Port_OwnLevels.h"
 #include "Port_FallGuard.h"      /* the out-of-world guard (the launcher's Settings) */
@@ -275,6 +276,7 @@ void ThingManagerList_TriggerSlaves(ThingList *list, struct SlaveTrigger *trigge
     Thing *slave = NULL;
     void *data;
     Thing *thing;
+    f32 size = Port_NitroSizeOf(trigger);       /* port: an exhaust's or a trail's of a car with a model of its own */
 
     switch (trigger->type) {
     case 1:
@@ -387,6 +389,7 @@ void ThingManagerList_TriggerSlaves(ThingList *list, struct SlaveTrigger *trigge
         break;
     }
 
+    Port_NitroSizeEnd(size);    /* port */
     if (slave != NULL) {
         slave->slaveTag = player;
         SETP(slave->next, GETP(*list));

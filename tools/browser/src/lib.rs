@@ -11,6 +11,7 @@ pub mod ended;
 pub mod items;
 pub mod rules;
 pub mod content;
+pub mod workshop;
 pub mod content_retail;
 pub mod content_sounds;
 pub mod testdrive;

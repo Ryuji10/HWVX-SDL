@@ -25,6 +25,7 @@
 #include "Interface.h"
 #include "Port_Content.h"
 #include "Port_Mods.h"
+#include "Port_Stage.h"
 #include "Port_Online.h"
 #include "Port_Proto.h"
 #include "Port_TexPack.h"
@@ -1105,6 +1106,14 @@ static int NumberOf(const void *info, int (*of)(unsigned id)) {
     return -1;
 }
 
+static int Itself(unsigned id) {
+    return (int)id;
+}
+
+int Port_CarPackOf(const void *info) {
+    return NumberOf(info, Itself);
+}
+
 const char *Port_CarFolderName(const void *info) {
     int n = NumberOf(info, BaseOf), inGame;
 
@@ -1117,6 +1126,9 @@ static int WhoseCar(const CarA *car) {
     const Player *player = GETP(car->base.player);
     int i, j;
 
+    if (Port_StageIs(car)) {
+        return 0;
+    }
     for (i = 0; i < 4; i++) {
         const VehicleInterfaceData *d = &g_vehicleInterfaceData[i];
 

@@ -131,7 +131,7 @@ impl<'a> Glb<'a> {
             let pbr = &m["pbrMetallicRoughness"];
             let c: Vec<f32> = pbr["baseColorFactor"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
             Material {
-                look: if name.contains("glass") || name.contains("window") {
+                look: if name.contains("glass") || name.contains("window") || name.contains("metal") {
                     Look::Glass
                 } else if name.contains("chrome") {
                     Look::Chrome

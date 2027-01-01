@@ -1,4 +1,4 @@
-// A gadget made with HWVX Editor. What each line does: src/game/Port_Gadgets.c in the port's source.
+// The Hopper Mortar: bombs that hop along until they meet a car. What each line does: src/game/Port_Gadgets.c; tools/gadgets/arsenal.py made the model.
 {
   "format_version": 1,
   "name": "Hopper Mortar",
@@ -6,15 +6,11 @@
   "model": "mortar.glb",
   "icon": "mortar-icon.png",
   "picture": "mortar.png",
-  "scale": 5.1,
-  "turn": 0,
-  "place": [0, 0, 0],
   "shots": 5,
   "max_shots": 10,
-  "reload": 1.1,
-  "kick": 1.2,
   "fire": {
-    "from": "Muzzle",
+    "at": 0.02,
+    "from": "muzzle",
     "count": 1,
     "speed": 300,
     "life": 1.9,
@@ -34,8 +30,14 @@
   "hit_sound": { "file": "fx/boom.wav", "volume": 0.95, "far": 1200 },
   "rivals": { "near": 20, "far": 250, "angle": 15 },
   "sounds": [
-    { "clip": "fire", "at": 0.0, "file": "fx/thump.wav", "volume": 0.9, "far": 700 },
-    { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300 },
+    { "clip": "fire", "at": 0, "file": "fx/thump.wav", "volume": 0.9, "far": 700 },
+    { "clip": "fire", "at": 0.53, "file": "fx/in.wav", "volume": 0.5, "far": 300, "mix": [
+      { "item": 10, "sound": 3, "speed": 0.7, "volume": 0.9 },
+      { "item": 10, "sound": 4, "speed": 0.6, "volume": 0.4, "at": 0.12, "length": 0.4, "fade": 0.25 }] },
+    { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300, "mix": [
+      { "item": 3, "sound": 0, "speed": 0.4, "volume": 0.75 },
+      { "item": 6, "sound": 0, "speed": 0.4, "volume": 0.6, "at": 0.1 },
+      { "item": 10, "sound": 3, "speed": 0.65, "volume": 0.7, "at": 0.62 }] },
     { "clip": "stow", "at": 0, "file": "fx/in.wav", "volume": 0.5, "far": 300 }
   ]
 }

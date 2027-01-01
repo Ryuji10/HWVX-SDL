@@ -36,7 +36,7 @@ typedef struct EventSeq {
     u16 look;                   /* 0xF2 port: the nitro's (Port_Nitro.h) */
     f32 camDistSq;              /* 0xF4 */
     f32 speedScale;             /* 0xF8 moving sequences play faster */
-    u8 padFC[4];                /* 0xFC */
+    f32 size;                   /* 0xFC port: of its particles, 1: as they are (Port_Nitro.h) */
 } EventSeq;
 
 _Static_assert(offsetof(EventSeq, angVel) == 0xC0, "EventSeq.angVel");
@@ -239,6 +239,7 @@ s32 EventSeq_Init(struct EventSeq *seq, DebrisParams *data)
 {
     Thing_Init(&seq->base, HND(data));
     seq->look = Port_NitroFlame();  /* port */
+    seq->size = Port_NitroSize();
     seq->base.vel = data->vel;
     seq->base.quat = *(Quaternion *)&data->quat;
     seq->base.player.h = data->owner;
@@ -867,7 +868,7 @@ s32 EventSeq_Move(struct EventSeq *seq) {
                     ang.y *= 0.001f;
                     ang.z *= 0.001f;
                     ang.y += 9.6667e-7f * RandomAdd(emit->extraBase, emit->extraRange);
-                    Port_NitroAgain(seq->look);     /* port */
+                    Port_NitroAgain(seq->look, seq->size);  /* port */
                     CreateParticle(&pos, &vel, &ang, &quat, p, scale, 0.0f);
                     Port_NitroEnd();
                 }

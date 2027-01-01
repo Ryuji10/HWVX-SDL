@@ -682,7 +682,7 @@ impl Browser {
         if self.shell.keys && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.shell.keys = false;
         }
-        const KEYS: [(&str, &[(&str, &str)]); 4] = [
+        const KEYS: [(&str, &[(&str, &str)]); 5] = [
             (
                 "3D view",
                 &[
@@ -708,6 +708,7 @@ impl Browser {
                     ("F5", "test drive"),
                 ],
             ),
+            ("Mods, a car", &[("Drag a dot", "move it over the car"), ("Drag an arrow", "move it that way alone"), ("Delete", "take it off"), ("Ctrl+Z, Ctrl+Shift+Z", "undo, redo")]),
             ("Anywhere", &[("Drop files", "add them to your game"), ("Ctrl + plus or minus", "bigger or smaller text"), ("F1", "this list")]),
             ("Names of dropped files", &[("Sho-Stopper Flames.png", "a skin named Flames"), ("icon.png, in a skin's folder", "its menu picture"), ("on 3000.wav, in a car's folder", "its engine at 3000")]),
         ];

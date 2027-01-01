@@ -26,8 +26,9 @@ fn powers(b: usize) -> Vec<u64> {
     p
 }
 
-/// _trivial for one row: few distinct bytes, or an arithmetic progression of 1, 2 or 4-byte
-/// values (either byte order).
+/// _trivial for one row: few distinct bytes, an arithmetic progression of 1, 2 or 4-byte values
+/// (either byte order), or 2-byte values that never move by more than 8: a list of triangles
+/// whose corners are numbered as they come is the same in anybody's model.
 fn trivial(row: &[u8], md: usize) -> bool {
     let mut seen = [0u64; 4];
     let mut n = 0;
@@ -45,7 +46,13 @@ fn trivial(row: &[u8], md: usize) -> bool {
         let v: Vec<i64> = v.collect();
         v.windows(3).all(|w| (w[2] - w[1]) - (w[1] - w[0]) == 0)
     }
+    fn near(v: impl Iterator<Item = i64>) -> bool {
+        let v: Vec<i64> = v.collect();
+        v.windows(2).all(|w| (w[1] - w[0]).abs() <= 8)
+    }
     prog(row.iter().map(|&x| x as i64))
+        || near(row.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]]) as i64))
+        || near(row.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as i64))
         || prog(row.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]]) as i64))
         || prog(row.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as i64))
         || prog(row.chunks(4).map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]]) as i64))
@@ -114,6 +121,10 @@ mod tests {
         assert!(trivial(&[5u8; 32], 12));
         let ramp: Vec<u8> = (0..32).collect();
         assert!(trivial(&ramp, 12));
+        let list = [0x75u16, 0x73, 0x74, 0x75, 0x75, 0x76, 0x77, 0x75, 0x78, 0x79, 0x77, 0x79, 0x7a, 0x7b, 0x7c, 0x7d];
+        assert!(trivial(&list.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>(), 12));
+        let other = list.map(|x| x * 3);
+        assert!(!trivial(&other.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>(), 12));
     }
 
     #[test]

@@ -362,7 +362,7 @@ impl Browser {
 
     pub(crate) fn edit_tick(&mut self, ctx: &egui::Context) {
         self.piece_boxes();
-        let typing = ctx.egui_wants_keyboard_input();
+        let typing = crate::typing(ctx);
         // the key with Ctrl/Cmd as it was pressed: by the frame's end a quick tap has let go of both
         let hit = |k: egui::Key| {
             ctx.input(|i| {
@@ -373,9 +373,10 @@ impl Browser {
             })
         };
         if !typing {
-            // (the Content tab has no undo of its own: Ctrl+Z there must not undo the level)
-            if let Some(shift) = hit(egui::Key::Z).filter(|_| !self.content.tab) {
-                self.edit_undo(shift);
+            match hit(egui::Key::Z) {
+                Some(shift) if self.content.tab => self.content_undo(shift),
+                Some(shift) => self.edit_undo(shift),
+                None => {}
             }
             match hit(egui::Key::S) {
                 Some(_) if self.content.tab => self.content_save(),

@@ -1540,6 +1540,32 @@ int Port_ModsCarModel(unsigned car, char **skins) {
     return 0;
 }
 
+/* A mod's car's "engine": a folder of recordings or an .ogg of the mod's (*own, to be freed), or the name of a car
+ * of the game's, which is what this returns then. */
+const char *Port_ModsCarEngine(int car, char **own) {
+    int i;
+
+    *own = NULL;
+    for (i = 0; car >= 0 && i < s_numMods; i++) {
+        const JsonNode *sec = Enabled(&s_mods[i]) ? Json_Get(s_mods[i].doc, "cars") : NULL, *e;
+        u32 n;
+
+        for (e = sec != NULL && sec->type == JSON_OBJECT ? sec->child : NULL; e != NULL; e = e->next) {
+            const char *engine = Str(e, "engine");
+
+            if (engine != NULL && Port_ContentIndexOf(PORT_CONTENT_CAR, e->key, &n) && (int)n == car) {
+                if (SafeName(engine) && SDL_asprintf(own, "%s%s", s_mods[i].dir, engine) >= 0 && SDL_GetPathInfo(*own, NULL)) {
+                    return NULL;
+                }
+                SDL_free(*own);
+                *own = NULL;
+                return engine;
+            }
+        }
+    }
+    return NULL;
+}
+
 void Port_ModsPackReleased(void *dataPack) {
     Port_LevelPackReleased(dataPack);   /* a level's own records go with its world */
     Port_CarModelPackReleased(dataPack);

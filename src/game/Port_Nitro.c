@@ -18,7 +18,9 @@
 #include "Motion.h"
 #include "Particle.h"
 #include "ThingManager.h"
+#include "Port_CarModel.h"
 #include "Port_Nitro.h"
+#include "Port_Stage.h"
 #include "Port_Skins.h"
 #include "Port_Wear.h"
 #include "gx_skin.h"
@@ -386,6 +388,7 @@ void Port_NitroForget(void) {
 
 static struct {
     u16 flame, trail;
+    f32 size;                       /* 0: as it is */
 } s_now;
 
 void Port_NitroBegin(const CarA *car) {
@@ -393,8 +396,24 @@ void Port_NitroBegin(const CarA *car) {
     s_now.trail = (u16)Port_WearOn(PORT_WEAR_TRAIL, car);
 }
 
-void Port_NitroAgain(u16 look) {
+void Port_NitroAgain(u16 look, f32 size) {
     s_now.flame = look;
+    s_now.size = size;
+}
+
+f32 Port_NitroSize(void) {
+    return s_now.size > 0.0f ? s_now.size : 1.0f;
+}
+
+f32 Port_NitroSizeOf(const SlaveTrigger *trigger) {
+    f32 was = s_now.size, size = Port_CarModelSize(trigger);
+
+    s_now.size = size > 0.0f ? size : was;
+    return was;
+}
+
+void Port_NitroSizeEnd(f32 before) {
+    s_now.size = before;
 }
 
 void Port_NitroEnd(void) {
@@ -529,7 +548,9 @@ enum { TRIGGER_SPARKS = 1, TRIGGER_FLAME = 5, TRIGGER_FLASH = 6, TRIGGER_RIBBON 
 typedef struct Ribbon {             /* the start of a tracer's description (Tracer.c) */
     u8 pad00[0x20];
     u8 blend, axis;
-    u8 pad22[0x54 - 0x22];
+    u8 pad22[0x30 - 0x22];
+    f32 length, endLength;          /* half of how wide it is at the car, and at its end */
+    u8 pad38[0x54 - 0x38];
     u32 numFrames;
     PTR32(u32) frames;
 } Ribbon;
@@ -549,12 +570,12 @@ void Port_NitroShow(int player, int part) {
 }
 
 /* The jet of an exhaust: flashes one behind the other. tex: a flash's. */
-static void Jet(u16 tex, const Vector4 *from, const CarA *car, u16 look) {
+static void Jet(u16 tex, const Vector4 *from, const CarA *car, u16 look, f32 large) {
     const Vector4 *axis = car->base.axis;
     int i;
 
     for (i = 0; i < 6; i++) {
-        f32 t = (f32)i / 5.0f, back = 0.2f + 2.9f * t, flicker = 0.85f + 0.15f * SDL_sinf((f32)(SDL_GetTicks() % 100000) * 0.05f + (f32)i * 2.1f);
+        f32 t = (f32)i / 5.0f, back = (0.2f + 2.9f * t) * large, flicker = 0.85f + 0.15f * SDL_sinf((f32)(SDL_GetTicks() % 100000) * 0.05f + (f32)i * 2.1f);
         FxBillboard *b = Gfx_AddBillBoardSprite(Port_NitroTexture(look, 0, tex));
         GXColor c = { 0xFF, 0xFF, 0xA0, 255 };
 
@@ -564,7 +585,7 @@ static void Jet(u16 tex, const Vector4 *from, const CarA *car, u16 look) {
         b->blend = 2;
         b->color = c;
         b->rot = 40.0f * (f32)i;
-        b->size = (2.7f - 1.5f * t) * flicker;
+        b->size = (2.7f - 1.5f * t) * flicker * large;
         b->x = from->x - axis[2].x * back;
         b->y = from->y - axis[2].y * back;
         b->z = from->z - axis[2].z * back;
@@ -572,12 +593,12 @@ static void Jet(u16 tex, const Vector4 *from, const CarA *car, u16 look) {
 }
 
 /* The sparks of an exhaust: always as many, each on its way back and up, over and over. */
-static void Sparks(const CarASlaveSet *set, const Vector4 *from, const CarA *car, u16 look) {
+static void Sparks(const CarASlaveSet *set, const Vector4 *from, const CarA *car, u16 look, f32 large) {
     const Vector4 *axis = car->base.axis;
     u16 tex = 0xFFFF;
     u32 i, k;
     int upright;
-    f32 size = 1.1f * Port_NitroSparkSize(look, &upright);
+    f32 size = 1.1f * Port_NitroSparkSize(look, &upright) * large;
 
     typedef struct Script {         /* EventSequence.c's */
         u32 count;
@@ -623,14 +644,15 @@ static void Sparks(const CarASlaveSet *set, const Vector4 *from, const CarA *car
 }
 
 /* A ribbon as the car would leave it, but short enough for the turntable and leaning in, so that it is seen from the side,
- * too. left: 1 or -1. */
-static void Trail(const Ribbon *def, const Vector4 *from, const CarA *car, u16 look, f32 left) {
+ * too. HWVX Editor's car has it flat and as wide as it is in a race. left: 1 or -1. */
+static void Trail(const Ribbon *def, const Vector4 *from, const CarA *car, u16 look, f32 large, f32 left) {
     typedef struct Tri {            /* Tracer_Render's */
         s32 color[3][4];
         f32 pos[3][4];
         f32 uv[4];
     } Tri;
     const Vector4 *axis = car->base.axis;
+    int flat = Port_StageIs(car);
     f32 scroll = (f32)(SDL_GetTicks() % 60000) / 1000.0f * 0.9f;
     f32 edge[PIECES + 1][2][3], v[PIECES + 1];
     s32 color[PIECES + 1][4];
@@ -641,12 +663,12 @@ static void Trail(const Ribbon *def, const Vector4 *from, const CarA *car, u16 l
         return;
     }
     for (i = 0; i <= PIECES; i++) {
-        f32 t = (f32)i / PIECES, wide = 1.2f + 1.6f * t, back = 13.0f * t, bright = 1.0f - t * t * t;
+        f32 t = (f32)i / PIECES, wide = (flat ? def->length + (def->endLength - def->length) * 0.3f * t : 1.2f + 1.6f * t) * large, back = 13.0f * t, bright = 1.0f - t * t * t;
         GXColor col = { 0xDD, 0xE1, 0xA7, 255 };
 
         Port_NitroColor(look, 1, &col);
         for (k = 0; k < 2; k++) {
-            f32 s = k == 0 ? wide : -wide, x = s * 0.72f, y = s * left * 0.69f + (wide - 1.2f) * 0.69f;
+            f32 s = k == 0 ? wide : -wide, x = flat ? s : s * 0.72f, y = flat ? 0.0f : s * left * 0.69f + (wide - 1.2f * large) * 0.69f;
 
             edge[i][k][0] = from->x + axis[0].x * x + axis[1].x * y - axis[2].x * back;
             edge[i][k][1] = from->y + axis[0].y * x + axis[1].y * y - axis[2].y * back;
@@ -675,6 +697,29 @@ static void Trail(const Ribbon *def, const Vector4 *from, const CarA *car, u16 l
         }
     }
     Gfx_End_GroupTri(PIECES * 2);
+}
+
+/* All the exhausts' (part 0), or all the ribbons (1). */
+static void Put(CarA *car, const CarASlaveSet *set, const Matrix4 *bones, int part, u16 flame, u16 trail) {
+    u32 i;
+
+    for (i = 0; i < set->count; i++) {
+        const SlaveTrigger *x = &GETP(set->list.triggers)[i];
+        Vector4 at __attribute__((aligned(16))), pos __attribute__((aligned(16))) = x->pos;
+        f32 large = Port_CarModelSize(x);
+
+        large = large > 0.0f ? large : 1.0f;
+
+        XformVec((Matrix4 *)&bones[x->id], &pos, &at);
+        if (part == 0 && x->type == TRIGGER_SPARKS && (x->pos.x != 0.0f || x->pos.z != 0.0f)) {
+            Sparks(set, &at, car, flame, large);
+        } else if (part == 0 && x->type == TRIGGER_FLASH && GETP(x->data) != NULL) {
+            Jet((u16)((const AttachInfo *)GETP(x->data))->visual, &at, car, flame, large);
+        } else if (part == 1 && x->type == TRIGGER_RIBBON) {
+            Trail((const Ribbon *)GETP(x->data), &at, car, trail, large, at.x * car->base.axis[0].x + at.y * car->base.axis[0].y + at.z * car->base.axis[0].z >
+                                                                       car->base.pos.x * car->base.axis[0].x + car->base.pos.y * car->base.axis[0].y + car->base.pos.z * car->base.axis[0].z ? 1.0f : -1.0f);
+        }
+    }
 }
 
 void Port_NitroTurntable(CarA *car) {
@@ -718,19 +763,15 @@ void Port_NitroTurntable(CarA *car) {
             THING_VFN(t, THING_V_MOVE, void (*)(void *))(t);
         }
     }
-    for (i = 0; i < set->count; i++) {
-        const SlaveTrigger *x = &GETP(set->list.triggers)[i];
-        Vector4 at __attribute__((aligned(16))), pos __attribute__((aligned(16))) = x->pos;
+    Put(car, set, bones, part, flame, trail);
+}
 
-        XformVec((Matrix4 *)&bones[x->id], &pos, &at);
-        if (part == 0 && x->type == TRIGGER_SPARKS && (x->pos.x != 0.0f || x->pos.z != 0.0f)) {
-            Sparks(set, &at, car, flame);
-        } else if (part == 0 && x->type == TRIGGER_FLASH && GETP(x->data) != NULL) {
-            Jet((u16)((const AttachInfo *)GETP(x->data))->visual, &at, car, flame);
-        } else if (part == 1 && x->type == TRIGGER_RIBBON) {
-            Trail((const Ribbon *)GETP(x->data), &at, car, trail, at.x * car->base.axis[0].x + at.y * car->base.axis[0].y + at.z * car->base.axis[0].z >
-                                                                       car->base.pos.x * car->base.axis[0].x + car->base.pos.y * car->base.axis[0].y + car->base.pos.z * car->base.axis[0].z ? 1.0f : -1.0f);
-        }
+void Port_NitroStage(CarA *car, int part) {
+    const CarAInfo *ci = GETP(car->vehicleIface);
+    const Matrix4 *bones = GETP(car->motionState.animMatrices);
+
+    if (ci->numSlaves > 1 && bones != NULL) {
+        Put(car, &GETP(ci->slaves)[1], bones, part, (u16)Port_WearOn(PORT_WEAR_FLAME, car), (u16)Port_WearOn(PORT_WEAR_TRAIL, car));
     }
 }
 

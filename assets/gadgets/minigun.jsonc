@@ -1,4 +1,4 @@
-// A gadget made with HWVX Editor. What each line does: src/game/Port_Gadgets.c in the port's source.
+// The Buzzsaw Minigun: a hail of small shots. What each line does: src/game/Port_Gadgets.c; tools/gadgets/arsenal.py made the model.
 {
   "format_version": 1,
   "name": "Buzzsaw Minigun",
@@ -6,15 +6,12 @@
   "model": "minigun.glb",
   "icon": "minigun-icon.png",
   "picture": "minigun.png",
-  "scale": 5.1,
-  "turn": 0,
-  "place": [0, 0, 0],
   "shots": 16,
   "max_shots": 32,
-  "reload": 0.62,
-  "kick": 0.5,
+  "aim": { "part": "gun", "up_down": 10 },
   "fire": {
-    "from": "Muzzle",
+    "at": 0,
+    "from": "muzzle",
     "burst": [6, 0.075],
     "count": 1,
     "spread": [1.2, 1.8],
@@ -29,16 +26,24 @@
     "flash": 0.8,
     "smoke": 0.25
   },
-  "hit_sound": { "file": "fx/pellet-hit.wav", "volume": 0.2, "far": 300 },
+  "hit_sound": { "file": "fx/pellet-hit.wav", "volume": 0.3, "far": 300 },
   "rivals": { "near": 0, "far": 300, "angle": 12 },
   "sounds": [
-    { "clip": "fire", "at": 0.0, "file": "fx/rapid.wav", "volume": 0.65, "far": 700 },
-    { "clip": "fire", "at": 0.075, "file": "fx/rapid.wav", "volume": 0.65, "far": 700 },
-    { "clip": "fire", "at": 0.15, "file": "fx/rapid.wav", "volume": 0.65, "far": 700 },
-    { "clip": "fire", "at": 0.225, "file": "fx/rapid.wav", "volume": 0.65, "far": 700 },
-    { "clip": "fire", "at": 0.3, "file": "fx/rapid.wav", "volume": 0.65, "far": 700 },
-    { "clip": "fire", "at": 0.375, "file": "fx/rapid.wav", "volume": 0.65, "far": 700 },
-    { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300 },
-    { "clip": "stow", "at": 0, "file": "fx/in.wav", "volume": 0.5, "far": 300 }
+    { "clip": "fire", "at": 0, "file": "fx/rapid.wav", "volume": 0.62, "far": 700 },
+    { "clip": "fire", "at": 0.075, "file": "fx/rapid.wav", "volume": 0.62, "far": 700 },
+    { "clip": "fire", "at": 0.15, "file": "fx/rapid.wav", "volume": 0.62, "far": 700 },
+    { "clip": "fire", "at": 0.225, "file": "fx/rapid.wav", "volume": 0.62, "far": 700 },
+    { "clip": "fire", "at": 0.3, "file": "fx/rapid.wav", "volume": 0.62, "far": 700 },
+    { "clip": "fire", "at": 0.375, "file": "fx/rapid.wav", "volume": 0.62, "far": 700 },
+    { "clip": "fire", "at": 0, "file": "fx/out.wav", "volume": 0.42, "far": 400, "mix": [
+      { "item": 5, "sound": 7, "speed": 0.9, "volume": 0.9 },
+      { "item": 5, "sound": 8, "speed": 0.95, "volume": 0.9, "at": 0.36, "length": 0.75, "fade": 0.4 }] },
+    { "clip": "equip", "at": 0, "file": "fx/out.wav", "volume": 0.55, "far": 300, "mix": [
+      { "item": 3, "sound": 0, "speed": 0.4, "volume": 0.75 },
+      { "item": 5, "sound": 7, "speed": 0.75, "volume": 0.7, "at": 0.35, "length": 0.55, "fade": 0.2 }] },
+    { "clip": "stow", "at": 0, "file": "fx/in.wav", "volume": 0.5, "far": 300, "mix": [
+      { "item": 5, "sound": 8, "speed": 0.9, "volume": 0.7, "length": 0.45, "fade": 0.3 },
+      { "item": 3, "sound": 0, "speed": 0.52, "volume": 0.8, "back": 1 },
+      { "item": 6, "sound": 1, "speed": 1.1, "volume": 0.35, "at": 0.1 }] }
   ]
 }

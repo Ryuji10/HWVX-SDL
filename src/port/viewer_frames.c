@@ -65,9 +65,16 @@ typedef struct FrameHeader {
     u32 latest;         /* the newest one's slot */
     u32 consumed;       /* the browser: the `published` count it last took */
     u32 format;         /* 1: RGBX8 (the 4th byte is not alpha) */
-    u32 reserved[5];
+    u32 cameras;        /* where the slots' cameras start (FrameCamera each), from the header's start; 0: an older game's */
+    u32 reserved[4];
     FrameSlot slot[FRAMES_SLOTS];
 } FrameHeader;
+
+/* The camera a frame was drawn from (Viewer_FrameCamera): what is drawn over the picture stays on it. */
+typedef struct FrameCamera {
+    f32 v[16];
+} FrameCamera;
+#define FRAMES_CAMERAS 256
 
 _Static_assert(sizeof(FrameHeader) == 64 + FRAMES_SLOTS * 32, "FrameHeader layout");
 
@@ -209,6 +216,7 @@ static struct {
     int pending[GXR_GRAB_SLOTS];
     u32 pendingFrame[GXR_GRAB_SLOTS];
     int pendingW[GXR_GRAB_SLOTS], pendingH[GXR_GRAB_SLOTS];
+    FrameCamera pendingCamera[GXR_GRAB_SLOTS];
     u32 pendingFrameOut;
     int numPending;
     /* measuring */
@@ -324,6 +332,7 @@ int ViewerFrames_Configure(int w, int h, char *err, size_t errSize) {
         Header()->slots = FRAMES_SLOTS;
         Header()->capacity = cap;
         Header()->format = 1;
+        Header()->cameras = FRAMES_CAMERAS;
         f.lastPublished = f.windowPublished = 0;
     }
     f.w = w;
@@ -387,7 +396,11 @@ static int Publish(int wait) {
             return 0;
         }
     }
+    if (r == 1) {
+        SDL_memcpy(f.shm.base + FRAMES_CAMERAS + next * sizeof(FrameCamera), &f.pendingCamera[0], sizeof(FrameCamera));
+    }
     f.numPending--;
+    SDL_memmove(&f.pendingCamera[0], &f.pendingCamera[1], (size_t)f.numPending * sizeof(f.pendingCamera[0]));
     SDL_memmove(&f.pending[0], &f.pending[1], (size_t)f.numPending * sizeof(f.pending[0]));
     SDL_memmove(&f.pendingFrame[0], &f.pendingFrame[1], (size_t)f.numPending * sizeof(f.pendingFrame[0]));
     SDL_memmove(&f.pendingW[0], &f.pendingW[1], (size_t)f.numPending * sizeof(f.pendingW[0]));
@@ -454,6 +467,7 @@ void ViewerFrames_EndFrame(u32 frame) {
             GX_DrawEfbSize(&f.pendingW[f.numPending], &f.pendingH[f.numPending]);
             f.pending[f.numPending] = slot;
             f.pendingFrame[f.numPending] = frame;
+            Viewer_FrameCamera(f.pendingCamera[f.numPending].v);
             f.numPending++;
         }
     }

@@ -1,0 +1,66 @@
+// What each of these sounds is made of: the samples of the game's own gadgets, mixed from the player's own copy when
+// one of the port's gadgets loads (src/game/Port_GadgetSounds.c tells what a part can say). The .wav itself is only
+// played where one of the samples isn't there. A gadget's own "mix" beside its "file" comes first.
+{
+  "fx/rapid.wav": [
+    { "item": 5, "sound": 1, "speed": 0.95, "length": 0.2, "fade": 0.13 },
+    { "item": 5, "sound": 2, "speed": 0.75, "volume": 0.35, "length": 0.15, "fade": 0.1 }
+  ],
+  "fx/blaster.wav": [
+    { "item": 5, "sound": 6, "speed": 0.8 },
+    { "item": 3, "sound": 1, "speed": 0.55, "volume": 0.45, "length": 0.3, "fade": 0.22 },
+    { "item": 9, "sound": 1, "speed": 0.9, "volume": 0.35, "length": 0.3, "fade": 0.22 }
+  ],
+  "fx/launch.wav": [
+    { "item": 8, "sound": 1, "speed": 0.55 },
+    { "item": 11, "sound": 3, "speed": 0.47, "volume": 0.7 },
+    { "item": 8, "sound": 2, "speed": 0.4, "volume": 0.9, "at": 0.06, "length": 1.3, "fade": 1 }
+  ],
+  "fx/thump.wav": [
+    { "item": 6, "sound": 2, "speed": 0.43 },
+    { "item": 11, "sound": 3, "speed": 0.6, "volume": 0.7 },
+    { "item": 6, "sound": 3, "speed": 0.55, "volume": 0.45, "at": 0.02, "length": 0.7, "fade": 0.5 }
+  ],
+  "fx/drop.wav": [
+    { "item": 10, "sound": 2, "speed": 0.6, "volume": 0.6 },
+    { "item": 10, "sound": 3, "speed": 0.6, "volume": 0.9, "at": 0.02 },
+    { "item": 9, "sound": 3, "speed": 1, "volume": 1.6, "at": 0.42, "length": 0.08, "fade": 0.03 },
+    { "item": 9, "sound": 3, "speed": 1.35, "volume": 1.6, "at": 0.55, "length": 0.1, "fade": 0.04 }
+  ],
+  "fx/boom.wav": [
+    { "item": 6, "sound": 4, "speed": 0.5 },
+    { "item": 8, "sound": 1, "speed": 0.4, "length": 1, "fade": 0.7 },
+    { "item": 6, "sound": 5, "speed": 0.42, "volume": 0.75, "at": 0.03, "length": 2.4, "fade": 1.5, "low": 4200 }
+  ],
+  "fx/pellet-hit.wav": [
+    { "item": 5, "sound": 3, "speed": 0.7, "length": 0.24, "fade": 0.12 },
+    { "item": 5, "sound": 2, "speed": 1.1, "volume": 0.4, "length": 0.09, "fade": 0.05 }
+  ],
+  "fx/out.wav": [
+    { "item": 3, "sound": 0, "speed": 0.4, "volume": 0.75 },
+    { "item": 10, "sound": 3, "speed": 0.6, "volume": 0.7, "at": 0.4 }
+  ],
+  "fx/in.wav": [
+    { "item": 3, "sound": 0, "speed": 0.52, "volume": 0.8, "back": 1 },
+    { "item": 6, "sound": 1, "speed": 1.1, "volume": 0.35, "at": 0.1 }
+  ],
+  "scattergun-fire.wav": [
+    { "item": 5, "sound": 1, "speed": 0.62 },
+    { "item": 11, "sound": 3, "speed": 0.47, "volume": 0.9 },
+    { "item": 6, "sound": 2, "speed": 0.43, "volume": 0.8, "length": 0.55, "fade": 0.35 },
+    { "item": 3, "sound": 1, "speed": 0.85, "volume": 0.35, "length": 0.12, "fade": 0.09 }
+  ],
+  "scattergun-pump.wav": [
+    { "item": 10, "sound": 3, "speed": 0.95 },
+    { "item": 10, "sound": 4, "speed": 1.1, "volume": 0.35, "at": 0.19, "length": 0.12, "fade": 0.06 }
+  ],
+  "scattergun-equip.wav": [
+    { "item": 3, "sound": 0, "speed": 0.4, "volume": 0.75 },
+    { "item": 10, "sound": 3, "speed": 0.7, "volume": 0.8, "at": 0.3 },
+    { "item": 10, "sound": 3, "speed": 0.95, "at": 0.52 }
+  ],
+  "scattergun-stow.wav": [
+    { "item": 3, "sound": 0, "speed": 0.52, "volume": 0.8, "back": 1 },
+    { "item": 6, "sound": 1, "speed": 1.1, "volume": 0.35, "at": 0.1 }
+  ]
+}

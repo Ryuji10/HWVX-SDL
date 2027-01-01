@@ -1,0 +1,339 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "CarTrailBone",
+ "description": "A wheel of a car (CarAInfo.wheels, numWheels of them): its spring and its tire.",
+ "type": "object",
+ "x-c-struct": "CarTrailBone",
+ "x-header": "common.h",
+ "x-size": "0x50",
+ "x-hidden": [
+  {
+   "offset": "0x28",
+   "size": 16,
+   "c-name": "pad28"
+  },
+  {
+   "offset": "0x3D",
+   "size": 1,
+   "c-name": "pad3D"
+  },
+  {
+   "offset": "0x3F",
+   "size": 1,
+   "c-name": "parent",
+   "note": "the model's"
+  },
+  {
+   "offset": "0x40",
+   "size": 2,
+   "c-name": "bone",
+   "note": "the model's"
+  },
+  {
+   "offset": "0x43",
+   "size": 13,
+   "c-name": "pad43"
+  }
+ ],
+ "properties": {
+  "$schema": {
+   "type": "string",
+   "description": "path or URL of this schema"
+  },
+  "format_version": {
+   "const": 1
+  },
+  "extends": {
+   "type": "string",
+   "pattern": "^(base://[A-Za-z0-9_]+/[A-Za-z0-9_]+/[A-Za-z0-9_]+/(?:[a-z0-9]+:)?[0-9]+|uid://[0-9a-z]{1,13})(/[A-Za-z0-9_]+)*$",
+   "x-link": {
+    "kind": "object",
+    "target": "CarTrailBone"
+   },
+   "description": "the object this one overrides (README \u00a710.3); fields left out, and the hidden ones, come from it"
+  },
+  "offset": {
+   "type": "number",
+   "x-offset": "0x00",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 51,
+    "max": 2.255,
+    "min": 0.836,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "width0": {
+   "type": "number",
+   "x-offset": "0x04",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   }
+  },
+  "width1": {
+   "type": "number",
+   "x-offset": "0x08",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   }
+  },
+  "restLength": {
+   "description": "spring length at rest",
+   "type": "number",
+   "x-offset": "0x0C",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 5,
+    "max": 1.3,
+    "min": 0.8,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "springRate": {
+   "type": "number",
+   "x-offset": "0x10",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 5,
+    "max": 1250.0,
+    "min": 900.0,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "driveBlend": {
+   "description": "driven-wheel blend, 0..1: rotation, sparks, dust",
+   "type": "number",
+   "x-offset": "0x14",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 3,
+    "max": 1.5,
+    "min": 0.0,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "friction": {
+   "description": "grip: 2.3 / 1.9 (the driven pair, the other) where the select says 25, 3.0 / 2.2 at 60, 4.5 / 3.0 at 100",
+   "type": "number",
+   "x-offset": "0x18",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 21,
+    "max": 4.7,
+    "min": 1.9,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "damping": {
+   "type": "number",
+   "x-offset": "0x1C",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 4,
+    "max": 250.0,
+    "min": 150.0,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "maxFriction": {
+   "type": "number",
+   "x-offset": "0x20",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 2,
+    "max": 2000.0,
+    "min": 1500.0,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "handbrakeGrip": {
+   "description": "grip lost with the handbrake on, 0..1",
+   "type": "number",
+   "x-offset": "0x24",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 9,
+    "max": 0.8,
+    "min": 0.0,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "maxDamping": {
+   "type": "number",
+   "x-offset": "0x38",
+   "x-c-type": "f32",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   },
+   "x-observed": {
+    "archive": "HW_Cars",
+    "distinct": 2,
+    "max": 99999.0,
+    "min": 9999.0,
+    "objects": 132,
+    "releases": [
+     "pc"
+    ]
+   }
+  },
+  "driven": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 255,
+   "x-offset": "0x3C",
+   "x-c-type": "u8",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   }
+  },
+  "skids": {
+   "description": "leaves skid marks",
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 255,
+   "x-offset": "0x3E",
+   "x-c-type": "u8",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   }
+  },
+  "dusts": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 255,
+   "x-offset": "0x42",
+   "x-c-type": "u8",
+   "x-confidence": "likely",
+   "x-read": {
+    "gc": "yes",
+    "ps2": "yes",
+    "pc": "yes"
+   }
+  }
+ },
+ "additionalProperties": false,
+ "required": [
+  "format_version"
+ ],
+ "if": {
+  "required": [
+   "extends"
+  ]
+ },
+ "then": true,
+ "else": {
+  "required": [
+   "offset",
+   "width0",
+   "width1",
+   "restLength",
+   "springRate",
+   "driveBlend",
+   "friction",
+   "damping",
+   "maxFriction",
+   "handbrakeGrip",
+   "maxDamping",
+   "driven",
+   "skids",
+   "dusts"
+  ]
+ }
+}

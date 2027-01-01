@@ -53,9 +53,71 @@ impl Kind {
                 ("CarAInfo/0/engine", "CarAEngine", "handling"),
                 ("CarAInfo/0/accel", "CarAAccel", "acceleration and brakes"),
                 ("CarAInfo/0/stunt", "CarAStuntInfo", "stunts"),
+                ("CarAInfo/0/collider", "CarACollider", "armor and weight"),
+                ("CarAInfo/0/wheels/0", "CarTrailBone", "wheel 1, driven: grip and spring"),
+                ("CarAInfo/0/wheels/1", "CarTrailBone", "wheel 2, driven: grip and spring"),
+                ("CarAInfo/0/wheels/2", "CarTrailBone", "wheel 3: grip and spring"),
+                ("CarAInfo/0/wheels/3", "CarTrailBone", "wheel 4: grip and spring"),
             ],
             Kind::Weapon => &[("ItemRecord/0/weapon", "WeaponInfo", "the weapon"), ("ItemRecord/0", "ItemRecord", "the pickup")],
         }
+    }
+}
+
+/// The vehicle select's bars, and what the game's own cars have there (CarAHud.stats, the same in every release).
+pub const BAR_NAMES: [&str; 4] = ["Speed", "Armor", "Grip", "Stunts"];
+#[rustfmt::skip]
+pub const BARS: [[u8; 4]; 33] = [
+    [44, 30, 30, 30], [35, 40, 50, 35], [44, 30, 55, 40], [44, 30, 40, 30], [30, 40, 50, 30], [36, 30, 65, 30],
+    [46, 30, 40, 40], [30, 60, 60, 30], [42, 30, 60, 40], [50, 30, 40, 30], [38, 40, 40, 40], [62, 30, 50, 60],
+    [60, 30, 35, 30], [30, 90, 50, 30], [45, 30, 100, 50], [62, 30, 25, 40], [44, 50, 40, 30], [36, 30, 55, 40],
+    [68, 30, 40, 35], [50, 60, 60, 50], [62, 30, 50, 60], [70, 30, 30, 40], [36, 80, 50, 40], [58, 30, 60, 70],
+    [76, 30, 30, 45], [44, 100, 40, 25], [80, 30, 50, 90], [92, 30, 25, 50], [68, 75, 30, 45], [66, 30, 60, 80],
+    [100, 30, 25, 60], [82, 65, 40, 50], [90, 30, 35, 100],
+];
+
+/// The edition of the game (src/port/versions.h) that knows all this car has: 32 a motor and numbers of its wheels,
+/// 33 a setup, 34 sizes in it. 0: any.
+fn needs(car: &Value) -> u64 {
+    if xdlrs::modcheck::setup::has_sizes(&car["setup"]) {
+        34
+    } else if car.get("setup").is_some() {
+        33
+    } else if car.get("engine").is_some() || car["patch"].as_object().is_some_and(|p| p.keys().any(|k| k.contains("/wheels/"))) {
+        32
+    } else {
+        0
+    }
+}
+
+/// The numbers behind a bar at a value, by what the game's own cars have at theirs: the red line, the health, the tires'
+/// friction (the driven pair's, the other's), how fast it turns in the air.
+pub fn bar_numbers(bar: usize, v: u8) -> Vec<(&'static str, &'static str, f64)> {
+    let v = v.min(100) as f64;
+    let along = |points: &[(f64, f64)]| {
+        let k = (1..points.len() - 1).find(|&k| v < points[k].0).unwrap_or(points.len() - 1);
+        let ((x0, y0), (x1, y1)) = (points[k - 1], points[k]);
+        y0 + (y1 - y0) * (v - x0) / (x1 - x0)
+    };
+    let cents = |x: f64| (x * 100.0).round() / 100.0;
+    match bar {
+        0 => vec![("CarAInfo/0", "maxRpm", (along(&[(30.0, 7100.0), (44.0, 7600.0), (62.0, 8400.0), (80.0, 9300.0), (100.0, 10000.0)]) / 50.0).round() * 50.0)],
+        1 => vec![("CarAInfo/0/collider", "maxHealth", 700.0 + 10.0 * v)],
+        2 => {
+            let driven = cents(along(&[(25.0, 2.3), (40.0, 2.4), (60.0, 3.0), (100.0, 4.5)]));
+            let other = cents(along(&[(25.0, 1.9), (40.0, 2.0), (60.0, 2.2), (100.0, 3.0)]));
+            vec![
+                ("CarAInfo/0/wheels/0", "friction", driven),
+                ("CarAInfo/0/wheels/1", "friction", driven),
+                ("CarAInfo/0/wheels/2", "friction", other),
+                ("CarAInfo/0/wheels/3", "friction", other),
+            ]
+        }
+        _ => vec![
+            ("CarAInfo/0/stunt", "pitchRate", cents(1.6 + 0.01 * v)),
+            ("CarAInfo/0/stunt", "rollRate", cents(1.6 + 0.01 * v)),
+            ("CarAInfo/0/stunt", "spinRate", cents(2.2 + 0.01 * v)),
+        ],
     }
 }
 
@@ -189,6 +251,11 @@ impl ModProject {
         if !self.dirty() {
             return Ok(());
         }
+        // an older game would leave some of it out without a word
+        let least = self.entries(Kind::Car).iter().map(|(_, e)| needs(e)).max().unwrap_or(0);
+        if self.doc["needs"].as_u64().unwrap_or(0) < least {
+            self.doc["needs"] = json!(least);
+        }
         let text = xdlrs::jsonc_edit::rewrite(&self.text, &self.saved, &self.doc)?;
         let p = self.dir.join(FILE);
         std::fs::write(&p, &text).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -263,6 +330,38 @@ impl ModProject {
         }
     }
 
+    /// A new car's bars: its own, or those of the car it is made from.
+    pub fn bars(&self, uid: &str) -> [u8; 4] {
+        let e = &self.doc["cars"][uid];
+        let base = e["extends"].as_str().and_then(|x| Kind::Car.base_number(x)).unwrap_or(0) as usize;
+        let mut b = BARS.get(base).copied().unwrap_or([50; 4]);
+        for (k, v) in b.iter_mut().enumerate() {
+            if let Some(x) = e["patch"]["CarAInfo/0/hud"]["stats"][k].as_u64() {
+                *v = x.min(100) as u8;
+            }
+        }
+        b
+    }
+
+    /// Sets a bar and the numbers behind it, or (None) gives both back to the car it is made from.
+    pub fn set_bar(&mut self, uid: &str, bar: usize, v: Option<u8>) {
+        let mut now = self.bars(uid);
+        let Some(e) = self.entry_mut(Kind::Car, uid) else { return };
+        let base = e.get("extends").and_then(Value::as_str).and_then(|x| Kind::Car.base_number(x)).unwrap_or(0) as usize;
+        let of_base = BARS.get(base).copied().unwrap_or([50; 4]);
+        now[bar] = v.unwrap_or(of_base[bar]);
+        for (part, field, x) in bar_numbers(bar, now[bar]) {
+            self.set_patch(Kind::Car, uid, part, field, v.map(|_| x));
+        }
+        // the four go as one: a patch replaces an array whole
+        self.set_patch(Kind::Car, uid, "CarAInfo/0/hud", "stats", (now != of_base).then_some(0.0));
+        if now != of_base {
+            if let Some(e) = self.entry_mut(Kind::Car, uid) {
+                e["patch"]["CarAInfo/0/hud"]["stats"] = json!(now);
+            }
+        }
+    }
+
     /// The car's paint: a hue shift (degrees) and brightness on one of its textures, as a recipe
     /// (the player's own texture, recoloured as it loads: no pixels in the mod). 0 and 1: none.
     pub fn paint(&self, uid: &str, texture: u32) -> (f64, f64) {
@@ -322,6 +421,45 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hwvx-content-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    /// The bars' numbers are the game's own cars'; a bar given back leaves nothing behind.
+    #[test]
+    fn bars_and_their_numbers() {
+        let one = |bar, v| bar_numbers(bar, v)[0].2;
+        assert_eq!((one(0, 100), one(0, 62), one(0, 30)), (10000.0, 8400.0, 7100.0));
+        assert_eq!((one(1, 30), one(1, 100), one(1, 10)), (1000.0, 1700.0, 800.0));
+        assert_eq!((one(2, 60), one(2, 100), bar_numbers(2, 60)[3].2), (3.0, 4.5, 2.2));
+        assert_eq!((one(3, 30), one(3, 100)), (1.9, 2.6));
+        assert!((0..4).all(|b| (0..100).all(|v| one(b, v) <= one(b, v + 1))), "more is never less");
+        let d = scratch("bars");
+        let mut p = ModProject::create(&d, "Bars", "").unwrap();
+        let car = p.add(Kind::Car, 19, "B");
+        assert_eq!(p.bars(&car), [50, 60, 60, 50]);
+        p.set_bar(&car, 0, Some(85));
+        p.set_bar(&car, 1, Some(10));
+        assert_eq!(p.bars(&car), [85, 10, 60, 50]);
+        assert_eq!(p.doc["cars"][&car]["patch"]["CarAInfo/0/hud"]["stats"], json!([85, 10, 60, 50]));
+        assert_eq!(p.patch_value(Kind::Car, &car, "CarAInfo/0/collider", "maxHealth"), Some(800.0));
+        p.set_bar(&car, 0, None);
+        p.set_bar(&car, 1, None);
+        assert!(p.doc["cars"][&car].get("patch").is_none());
+        // a motor of its own is a file the mod uses, and wants the game that knows motors
+        p.save().unwrap();
+        assert!(p.doc.get("needs").is_none());
+        std::fs::create_dir_all(d.join("sounds")).unwrap();
+        std::fs::write(d.join("sounds/M.ogg"), b"OggS").unwrap();
+        assert_eq!(p.unused_sound_files(), ["sounds/M.ogg"]);
+        p.entry_mut(Kind::Car, &car).unwrap().insert("engine".into(), json!("sounds/M.ogg"));
+        assert!(p.unused_sound_files().is_empty());
+        p.save().unwrap();
+        assert_eq!(ModProject::open(&d).unwrap().doc["needs"], json!(32));
+        for (setup, n) in [(json!({"trails": [[1, 2, -6]]}), 33), (json!({"trails": [[1, 2, -6, 1.8]]}), 34)] {
+            p.entry_mut(Kind::Car, &car).unwrap().insert("setup".into(), setup);
+            p.save().unwrap();
+            assert_eq!(ModProject::open(&d).unwrap().doc["needs"], json!(n));
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

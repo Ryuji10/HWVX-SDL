@@ -102,6 +102,9 @@ int Port_ModsRecipe(const char *name, const char *where, const struct JsonNode *
 /* Car `car` is an enabled mod's with a model of its own (Port_CarModel.h): 1, and *skins the folder of the mod's that has
  * its skins (its entry's "skins"), with its trailing slash (the caller's to free), or NULL. */
 int Port_ModsCarModel(unsigned car, char **skins);
+/* The motor of car `car` where it is a mod's that has an "engine": *own the path of the mod's recordings (the caller's
+ * to free), or else the name of the car whose motor it has. NULL and NULL: it says nothing. */
+const char *Port_ModsCarEngine(int car, char **own);
 /* A registered track's level file (its mod's "tracks" entry's "level", a
  * path in the mod's folder; Port_Level.h), or NULL; the caller frees it. */
 char *Port_ModsTrackLevel(const char *trackId);
